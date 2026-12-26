@@ -6,9 +6,21 @@ android {
         applicationId = "com.pixelnest.monolauncher"
         minSdk = 29
         targetSdk = 34
-        versionCode = 4
-        versionName = "4.0"
+        versionCode = 5
+        versionName = "5.0"
     }
-    buildTypes { release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("debug") } }
+    signingConfigs {
+        create("fixed") {
+            storeFile = file(System.getenv("MONO_KEYSTORE_PATH") ?: "mono-release.p12")
+            storePassword = System.getenv("MONO_KEYSTORE_PASSWORD")
+            keyAlias = "mono"
+            keyPassword = System.getenv("MONO_KEY_PASSWORD")
+            storeType = "PKCS12"
+        }
+    }
+    buildTypes {
+        debug { signingConfig = signingConfigs.getByName("fixed") }
+        release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("fixed") }
+    }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }
