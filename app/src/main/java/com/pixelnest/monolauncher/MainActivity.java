@@ -85,6 +85,7 @@ public class MainActivity extends Activity {
     int widgetStyle, iconSizePref, clockSizePref, wallTarget, panelStyle;
     boolean showLabels, showClock, showWidget, showControl, autoFolders, showSearch, showPinned;
     boolean hackerRain, hackerScan, hackerTerm, hackerSeconds;
+    int clockStyle; boolean clockSeconds;
     int hackerColor, hackerDensity;
     boolean searchOpen = false;
     String appsSignature = "";
@@ -170,6 +171,8 @@ public class MainActivity extends Activity {
         hackerSeconds = prefs.getBoolean("hackerSeconds", true);
         hackerColor = prefs.getInt("hackerColor", 0);
         hackerDensity = prefs.getInt("hackerDensity", 1); //0 low 1 mid 2 high
+        clockStyle = prefs.getInt("clockStyle", 0); //0 Nothing dot 1 minimal 2 hacker
+        clockSeconds = prefs.getBoolean("clockSeconds", false);
     }
     void save(String k, int v) { prefs.edit().putInt(k, v).apply(); }
     void saveB(String k, boolean v) { prefs.edit().putBoolean(k, v).apply(); }
@@ -228,11 +231,12 @@ public class MainActivity extends Activity {
         if (tickRunnable != null) handler.removeCallbacks(tickRunnable);
         Runnable r = new Runnable() { public void run() {
             if (clock != null) {
-                clock.setText(new SimpleDateFormat(theme == 1 && hackerSeconds ? "HH:mm:ss" : "HH:mm", Locale.ENGLISH).format(new Date()));
+                boolean secs = clockSeconds || (theme == 1 && hackerSeconds);
+                clock.setText(new SimpleDateFormat(secs ? "HH:mm:ss" : "HH:mm", Locale.ENGLISH).format(new Date()));
                 if (dateTv != null) dateTv.setText(new SimpleDateFormat("EEE  dd MMM yyyy", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH));
             }
             if (batteryTv != null) batteryTv.setText(batteryText());
-            handler.postDelayed(this, theme == 1 && hackerSeconds ? 1000 : 30000);
+            handler.postDelayed(this, (clockSeconds || (theme == 1 && hackerSeconds)) ? 1000 : 30000);
         }};
         tickRunnable = r;
         handler.post(r);
@@ -411,8 +415,14 @@ public class MainActivity extends Activity {
         wp.topMargin = dp(22); widget.setLayoutParams(wp);
         TextView greet = tv(greeting(), 11, accent(), true); greet.setLetterSpacing(0.25f);
         widget.addView(greet);
-        clock = tv("00:00", theme == 1 ? Math.min(clockSizePref, 56) : clockSizePref, fg(), theme != 0);
-        if (theme == 0) { clock.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)); clock.setLetterSpacing(0.04f); }
+        clock = tv("00:00", theme == 1 ? Math.min(clockSizePref, 56) : clockSizePref, fg(), clockStyle == 1);
+        if (clockStyle == 0) { // Nothing OS dot-matrix style clock
+            clock.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+            clock.setLetterSpacing(0.12f);
+        } else if (clockStyle == 2 || theme == 1) {
+            clock.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL));
+            clock.setLetterSpacing(0.02f);
+        } else clock.setLetterSpacing(-0.02f);
         clock.setVisibility(showClock ? View.VISIBLE : View.GONE);
         widget.addView(clock);
         LinearLayout dateRow = new LinearLayout(this); dateRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -476,17 +486,18 @@ public class MainActivity extends Activity {
         ap.topMargin = dp(14); hsv.setLayoutParams(ap);
         root.addView(hsv);
 
-        folderBox = new LinearLayout(this); folderBox.setOrientation(LinearLayout.VERTICAL);
-        folderBox.addView(sectionTitle("FOLDERS"));
-        folderGrid = new GridLayout(this); folderGrid.setColumnCount(Math.min(5, cols + 1)); // v6 small folders
-        folderBox.addView(folderGrid);
-        root.addView(folderBox);
-
+        // v7: ONLY pinned apps on top; folders below pinned
         pinnedBox = new LinearLayout(this); pinnedBox.setOrientation(LinearLayout.VERTICAL);
         pinnedBox.addView(sectionTitle("PINNED"));
         pinnedRow = new GridLayout(this); pinnedRow.setColumnCount(cols);
         pinnedBox.addView(pinnedRow);
         root.addView(pinnedBox);
+
+        folderBox = new LinearLayout(this); folderBox.setOrientation(LinearLayout.VERTICAL);
+        folderBox.addView(sectionTitle("FOLDERS"));
+        folderGrid = new GridLayout(this); folderGrid.setColumnCount(5); // Study Social Chat Media Games in one row
+        folderBox.addView(folderGrid);
+        root.addView(folderBox);
 
         // v6: auto folders live inside the same FOLDERS section (no separate AUTO FOLDERS)
         autoBox = folderBox; autoGrid = folderGrid;
@@ -496,7 +507,7 @@ public class MainActivity extends Activity {
         grid = new GridLayout(this); grid.setColumnCount(cols);
         root.addView(grid);
 
-        TextView foot = tv("Mono Launcher v6 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v7 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
@@ -768,11 +779,8 @@ public class MainActivity extends Activity {
     void render() {
         if (grid == null) return;
         grid.removeAllViews(); pinnedRow.removeAllViews(); folderGrid.removeAllViews();
-        List<Folder> fs = folders();
-        if (query.isEmpty()) {
-            for (Folder f : fs) folderGrid.addView(folderCell(f)); // own folders here too
-            folderBox.setVisibility(fs.isEmpty() && !autoFolders ? View.GONE : View.VISIBLE);
-        } else folderBox.setVisibility(View.GONE);
+        if (query.isEmpty()) folderBox.setVisibility(View.VISIBLE);
+        else folderBox.setVisibility(View.GONE);
         Set<String> pins = pinned();
         int shown = 0, pinShown = 0;
         for (App a : apps) {
@@ -801,47 +809,46 @@ public class MainActivity extends Activity {
     }
     // ---------- Auto folders: every app sorted below automatically ----------
     String categoryOf(App a) {
+        // v7: ONLY these 5 auto folders - Study, Social, Chat, Media, Games
         String x = (a.pkg + " " + a.label).toLowerCase(Locale.ENGLISH);
         if (has(x,"whatsapp","messenger","telegram","imo","viber","signal","discord","chat","messages","sms")) return "Chat";
         if (has(x,"facebook","instagram","tiktok","twitter","snapchat","threads","linkedin","reddit","pinterest")) return "Social";
-        if (has(x,"youtube","netflix","video","movie","player","mxplayer","vlc","hotstar","prime")) return "Video";
-        if (has(x,"spotify","music","audio","song","soundcloud","shazam")) return "Music";
-        if (has(x,"game","freefire","pubg","ludo","candy","clash","racing","football")) return "Games";
-        if (has(x,"bkash","nagad","rocket","bank","pay","wallet","finance","upay")) return "Money";
-        if (has(x,"daraz","shop","store","amazon","alibaba","foodpanda","pathao","uber","pickaboo")) return "Shopping";
-        if (has(x,"camera","photo","gallery","picsart","canva","capcut","editor","snapseed","lightroom")) return "Photo & Edit";
-        if (has(x,"chrome","browser","firefox","opera","google","gmail","drive","docs","sheets","maps","calendar","clock","files","settings","calculator","notes","keep")) return "Google & Tools";
-        if (has(x,"class","school","learn","edu","book","quran","islam","madrasa","dictionary","translate")) return "Study";
-        if (has(x,"phone","contacts","dialer","call")) return "Phone";
-        if (has(x,"tool","utility","cleaner","vpn","file manager","download","qr","scanner","recorder","weather","news","health","fitness")) return "Google & Tools";
-        return ""; // v6: no More Apps folder, stays in All Apps
+        if (has(x,"game","freefire","pubg","ludo","candy","clash","racing","football","chess","carrom")) return "Games";
+        if (has(x,"youtube","netflix","video","movie","player","mxplayer","vlc","spotify","music","audio","song","camera","photo","gallery","picsart","canva","capcut","editor","snapseed","lightroom","hotstar")) return "Media";
+        if (has(x,"class","school","learn","edu","book","quran","islam","madrasa","dictionary","translate","study","course","exam")) return "Study";
+        return ""; // other apps stay in All Apps rows below
     }
     boolean has(String x, String... keys) { for (String k : keys) if (x.contains(k)) return true; return false; }
     void renderAutoFolders() {
         if (autoBox == null || autoGrid == null) return;
-        if (!autoFolders || !query.isEmpty() || apps.isEmpty()) return;
+        if (!query.isEmpty()) return;
+        if (!autoFolders || apps.isEmpty()) {
+            for (Folder f : folders()) folderGrid.addView(folderCell(f));
+            if (folderGrid.getChildCount() == 0) folderBox.setVisibility(View.GONE);
+            return;
+        }
         Map<String, Folder> cats = new java.util.LinkedHashMap<>();
-        String[] order = {"Chat","Social","Video","Music","Games","Money","Shopping","Photo & Edit","Study","Phone","Google & Tools"};
+        String[] order = {"Study","Social","Chat","Media","Games"};
         for (String o : order) { Folder f = new Folder(); f.name = o; cats.put(o, f); }
         for (App a : apps) { Folder cf = cats.get(categoryOf(a)); if (cf != null) cf.pkgs.add(a.pkg); }
         int shownCats = 0;
         for (Folder f : cats.values()) {
-            if (f.pkgs.isEmpty()) continue;
+            // v7: the 5 folders always stay visible, even if empty
             Folder cellF = new Folder(); cellF.name = f.name; cellF.pkgs = f.pkgs;
             View cell = folderCell(cellF);
             cell.setOnClickListener(v -> openFolder(cellF));
             cell.setOnLongClickListener(v -> { Toast.makeText(this, f.name + ": " + f.pkgs.size() + " apps (auto)", Toast.LENGTH_SHORT).show(); return true; });
             folderGrid.addView(cell); shownCats++;
         }
-        if (shownCats == 0 && folderGrid.getChildCount() == 0) folderBox.setVisibility(View.GONE);
-        else if (query.isEmpty()) folderBox.setVisibility(View.VISIBLE);
+        for (Folder f : folders()) folderGrid.addView(folderCell(f)); // own new folders same place, after the 5
+        folderBox.setVisibility(View.VISIBLE);
     }
     // ---------- Control panel (Mono's own, customizable) ----------
     View controlBtn(String label, View.OnClickListener l) {
         TextView t = tv(label, 12, fg(), true);
         t.setGravity(Gravity.CENTER);
         t.setPadding(dp(8), dp(18), dp(8), dp(18));
-        t.setBackground(ripple(box(panelStyle == 1 ? Color.argb(18,255,255,255) : cardFill(), cardStroke(), theme == 1 ? 8 : 24)));
+        t.setBackground(ripple(box(panelStyle == 2 ? Color.rgb(17,17,17) : panelStyle == 1 ? Color.argb(18,255,255,255) : cardFill(), panelStyle == 2 ? Color.rgb(45,45,45) : cardStroke(), theme == 1 ? 8 : panelStyle == 2 ? 18 : 24)));
         t.setOnClickListener(l);
         GridLayout.LayoutParams gp = new GridLayout.LayoutParams();
         gp.width = 0; gp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
@@ -923,7 +930,7 @@ public class MainActivity extends Activity {
         });
         body.addView(vol);
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("◉ Control Panel").setView(sv).setPositiveButton("Done", null).show();
+                .setTitle(panelStyle == 2 ? "CONTROL  ●" : "◉ Control Panel").setView(sv).setPositiveButton("Done", null).show();
     }
     // ---------- Lock screen wallpaper ----------
     void applyLockWallpaper() {
@@ -1084,19 +1091,20 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 4; i++) { final int idx = i;
             r9.addView(optChip(widgetStyles[i], widgetStyle == i, v -> { widgetStyle = idx; save("widgetStyle", idx); refresh.run(); })); }
         r9.addView(optChip("Widget " + (showWidget ? "ON" : "OFF"), showWidget, v -> { showWidget = !showWidget; saveB("showWidget", showWidget); refresh.run(); }));
-        LinearLayout r10 = optRow(body, "CONTROL PANEL");
+        LinearLayout r10 = optRow(body, "CONTROL BAR / SHUTTER");
         r10.addView(optChip("Panel button " + (showControl ? "ON" : "OFF"), showControl, v -> { showControl = !showControl; saveB("showControl", showControl); refresh.run(); }));
         r10.addView(optChip("Glass panel", panelStyle == 0, v -> { panelStyle = 0; save("panelStyle", 0); refresh.run(); }));
         r10.addView(optChip("Flat panel", panelStyle == 1, v -> { panelStyle = 1; save("panelStyle", 1); refresh.run(); }));
+        r10.addView(optChip("Nothing panel", panelStyle == 2, v -> { panelStyle = 2; save("panelStyle", 2); refresh.run(); }));
         r10.addView(optChip("Open panel", false, v -> { if (holder[0] != null) holder[0].dismiss(); controlPanel(); }));
-        LinearLayout r11 = optRow(body, "LOCK SCREEN");
+        LinearLayout r11 = optRow(body, "LOCK SCREEN + HOME WALLPAPER");
         String[] targets = {"Home + Lock", "Home only", "Lock only"};
         for (int i = 0; i < 3; i++) { final int idx = i;
             r11.addView(optChip(targets[i], wallTarget == i, v -> { wallTarget = idx; save("wallTarget", idx); refresh.run(); })); }
         r11.addView(optChip("Apply wallpaper now", false, v -> applyLockWallpaper()));
         r11.addView(optChip("Lock settings", false, v -> openSettings(Settings.ACTION_SECURITY_SETTINGS)));
-        LinearLayout r12 = optRow(body, "AUTO FOLDERS & SIZE");
-        r12.addView(optChip("Auto folders " + (autoFolders ? "ON" : "OFF"), autoFolders, v -> { autoFolders = !autoFolders; saveB("autoFolders", autoFolders); refresh.run(); }));
+        LinearLayout r12 = optRow(body, "HOME: FOLDERS & SIZE");
+        r12.addView(optChip("5 folders " + (autoFolders ? "ON" : "OFF"), autoFolders, v -> { autoFolders = !autoFolders; saveB("autoFolders", autoFolders); refresh.run(); }));
         r12.addView(optChip("Search " + (showSearch ? "ON" : "OFF"), showSearch, v -> { showSearch = !showSearch; saveB("showSearch", showSearch); refresh.run(); }));
         r12.addView(optChip("Pinned " + (showPinned ? "ON" : "OFF"), showPinned, v -> { showPinned = !showPinned; saveB("showPinned", showPinned); refresh.run(); }));
         int[] iconSizes = {46, 54, 62};
@@ -1107,6 +1115,16 @@ public class MainActivity extends Activity {
         String[] clockSizeNames = {"Clock S", "Clock M", "Clock L"};
         for (int i = 0; i < 3; i++) { final int sz = clockSizes[i];
             r12.addView(optChip(clockSizeNames[i], clockSizePref == sz, v -> { clockSizePref = sz; save("clockSize", sz); refresh.run(); })); }
+
+        LinearLayout rc = optRow(body, "CLOCK (HOME + LOCK WALLPAPER)");
+        String[] clockStyles = {"Nothing dot clock", "Minimal clock", "Hacker clock"};
+        for (int i = 0; i < 3; i++) { final int idx = i;
+            rc.addView(optChip(clockStyles[i], clockStyle == idx, v -> { clockStyle = idx; save("clockStyle", idx); refresh.run(); })); }
+        rc.addView(optChip("Seconds " + (clockSeconds ? "ON" : "OFF"), clockSeconds, v -> { clockSeconds = !clockSeconds; saveB("clockSeconds", clockSeconds); refresh.run(); }));
+        rc.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
+        TextView note = tv("Note: Android system lock-screen clock ar upor theke nama default control bar launcher diye puropuri bodlano jay na. Mono-r nijer Nothing shutter: home screen-er upor theke swipe down. Lock/Home wallpaper, clock style/size, panel style — sob ekhanei customize hobe.", 11, dim(), false);
+        LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        np.topMargin = dp(16); note.setLayoutParams(np); body.addView(note);
 
         LinearLayout rh = optRow(body, "HACKER CUSTOMIZATION");
         rh.addView(optChip("Matrix rain " + (hackerRain ? "ON" : "OFF"), hackerRain, v -> { hackerRain = !hackerRain; saveB("hackerRain", hackerRain); refresh.run(); }));
