@@ -31,6 +31,10 @@ import android.graphics.drawable.GradientDrawable;
 import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
 import android.os.BatteryManager;
+import android.os.Environment;
+import android.os.StatFs;
+import android.media.AudioManager;
+import android.hardware.camera2.CameraManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -78,11 +82,12 @@ public class MainActivity extends Activity {
     static final String[] BUILTIN_WALLS = {"Black","Nothing Dots","Hacker Code","Glass Glow","Paper Dots"};
 
     int theme, accentPref, iconMode, iconShape, cols, wallMode, wallBuiltin, wallDim;
-    boolean showLabels, showClock;
+    int widgetStyle, iconSizePref, clockSizePref, wallTarget, panelStyle;
+    boolean showLabels, showClock, showWidget, showControl, autoFolders, showSearch, showPinned;
     String wallUri = "";
     SharedPreferences prefs;
-    LinearLayout root, pinnedRow, pinnedBox, folderBox;
-    GridLayout grid, folderGrid;
+    LinearLayout root, pinnedRow, pinnedBox, folderBox, autoBox;
+    GridLayout grid, folderGrid, autoGrid;
     TextView clock, dateTv, countTv, batteryTv;
     EditText search;
     List<App> apps = new ArrayList<>();
@@ -92,6 +97,7 @@ public class MainActivity extends Activity {
     Handler handler = new Handler(Looper.getMainLooper());
     boolean loadingApps = false;
     Bitmap wallBitmap;
+    boolean torchOn = false;
 
     static class App { String label, pkg, cls; Drawable icon; }
     static class Folder { String name; List<String> pkgs = new ArrayList<>(); }
@@ -142,6 +148,16 @@ public class MainActivity extends Activity {
         wallBuiltin = prefs.getInt("wallBuiltin", 0);
         wallDim = prefs.getInt("wallDim", 45);
         wallUri = prefs.getString("wallUri", "");
+        widgetStyle = prefs.getInt("widgetStyle", 0); // 0 glass 1 nothing 2 hacker 3 minimal
+        iconSizePref = prefs.getInt("iconSize", 54);
+        clockSizePref = prefs.getInt("clockSize", 68);
+        wallTarget = prefs.getInt("wallTarget", 0); // 0 both 1 home 2 lock
+        panelStyle = prefs.getInt("panelStyle", 0);
+        showWidget = prefs.getBoolean("showWidget", true);
+        showControl = prefs.getBoolean("showControl", true);
+        autoFolders = prefs.getBoolean("autoFolders", true);
+        showSearch = prefs.getBoolean("showSearch", true);
+        showPinned = prefs.getBoolean("showPinned", true);
     }
     void save(String k, int v) { prefs.edit().putInt(k, v).apply(); }
     void saveB(String k, boolean v) { prefs.edit().putBoolean(k, v).apply(); }
@@ -330,12 +346,20 @@ public class MainActivity extends Activity {
         top.addView(themeBtn);
         root.addView(top);
 
-        clock = tv("00:00", theme == 1 ? 52 : 68, fg(), theme != 0);
-        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cp.topMargin = dp(28); clock.setLayoutParams(cp);
+        // ---- Premium top widget (customizable) ----
+        LinearLayout widget = new LinearLayout(this);
+        widget.setOrientation(LinearLayout.VERTICAL);
+        widget.setPadding(dp(20), dp(18), dp(20), dp(18));
+        int wFill = widgetStyle == 3 ? 0 : (widgetStyle == 1 ? Color.argb(18,255,255,255) : cardFill());
+        int wStroke = widgetStyle == 3 ? 0 : cardStroke();
+        widget.setBackground(box(wFill, wStroke, theme == 1 ? 8 : 28));
+        LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        wp.topMargin = dp(22); widget.setLayoutParams(wp);
+        TextView greet = tv(greeting(), 11, accent(), true); greet.setLetterSpacing(0.25f);
+        widget.addView(greet);
+        clock = tv("00:00", theme == 1 ? Math.min(clockSizePref, 56) : clockSizePref, fg(), theme != 0);
         clock.setVisibility(showClock ? View.VISIBLE : View.GONE);
-        root.addView(clock);
-
+        widget.addView(clock);
         LinearLayout dateRow = new LinearLayout(this); dateRow.setGravity(Gravity.CENTER_VERTICAL);
         View dot2 = new View(this);
         dot2.setBackground(box(accent(), 0, 6));
@@ -344,7 +368,14 @@ public class MainActivity extends Activity {
         dateRow.addView(dot2);
         dateTv = tv("", 12, dim(), true); dateTv.setLetterSpacing(0.2f);
         dateRow.addView(dateTv);
-        root.addView(dateRow);
+        widget.addView(dateRow);
+        TextView stats = tv(storageText(), 11, dim(), false);
+        LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        stp.topMargin = dp(10); stats.setLayoutParams(stp);
+        widget.addView(stats);
+        widget.setOnClickListener(v -> controlPanel());
+        widget.setVisibility(showWidget ? View.VISIBLE : View.GONE);
+        root.addView(widget);
 
         search = new EditText(this);
         search.setHint(theme == 1 ? "> search_apps_" : "Search apps");
@@ -364,12 +395,14 @@ public class MainActivity extends Activity {
             }
             public void afterTextChanged(Editable s){}
         });
+        search.setVisibility(showSearch ? View.VISIBLE : View.GONE);
         root.addView(search);
 
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
         LinearLayout actions = new LinearLayout(this);
         actions.addView(chip("✦ CUSTOMIZE", v -> customize()));
+        if (showControl) actions.addView(chip("◉ CONTROL", v -> controlPanel()));
         actions.addView(chip("CLEAR ALL", v -> clearAll()));
         actions.addView(chip("SET DEFAULT", v -> setDefault()));
         actions.addView(chip("SETTINGS", v -> startActivity(new Intent(Settings.ACTION_SETTINGS))));
@@ -393,12 +426,18 @@ public class MainActivity extends Activity {
         pinnedBox.addView(pinScroll);
         root.addView(pinnedBox);
 
+        autoBox = new LinearLayout(this); autoBox.setOrientation(LinearLayout.VERTICAL);
+        autoBox.addView(sectionTitle("AUTO FOLDERS"));
+        autoGrid = new GridLayout(this); autoGrid.setColumnCount(cols);
+        autoBox.addView(autoGrid);
+        root.addView(autoBox);
+
         countTv = sectionTitle("ALL APPS");
         root.addView(countTv);
         grid = new GridLayout(this); grid.setColumnCount(cols);
         root.addView(grid);
 
-        TextView foot = tv("Mono Launcher v2 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v3 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
@@ -472,7 +511,7 @@ public class MainActivity extends Activity {
         if (theme == 2 || theme == 1) cell.setBackground(ripple(box(cardFill(), cardStroke(), theme == 1 ? 8 : 22)));
         else cell.setBackground(ripple(null));
         FrameLayout iconBox = new FrameLayout(this);
-        int iconSize = dp(54);
+        int iconSize = dp(iconSizePref);
         iconBox.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
         iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : Color.argb(90, 30, 30, 30), cardStroke(), shapeRadius()));
         ImageView iv = new ImageView(this);
@@ -536,7 +575,7 @@ public class MainActivity extends Activity {
         cell.setPadding(dp(4), dp(12), dp(4), dp(12));
         cell.setBackground(ripple(null));
         FrameLayout boxF = new FrameLayout(this);
-        int s = dp(54);
+        int s = dp(iconSizePref);
         boxF.setLayoutParams(new LinearLayout.LayoutParams(s, s));
         boxF.setBackground(box(cardFill(), cardStroke(), shapeRadius()));
         GridLayout mini = new GridLayout(this);
@@ -662,7 +701,7 @@ public class MainActivity extends Activity {
 
     void render() {
         if (grid == null) return;
-        grid.removeAllViews(); pinnedRow.removeAllViews(); folderGrid.removeAllViews();
+        grid.removeAllViews(); pinnedRow.removeAllViews(); folderGrid.removeAllViews(); if (autoGrid != null) autoGrid.removeAllViews();
         List<Folder> fs = folders();
         if (query.isEmpty() && !fs.isEmpty()) {
             folderBox.setVisibility(View.VISIBLE);
@@ -675,8 +714,165 @@ public class MainActivity extends Activity {
             if (!query.isEmpty() && !a.label.toLowerCase(Locale.ENGLISH).contains(query)) continue;
             grid.addView(appCell(a, true, 0)); shown++;
         }
-        pinnedBox.setVisibility(pinShown > 0 ? View.VISIBLE : View.GONE);
+        pinnedBox.setVisibility(showPinned && pinShown > 0 ? View.VISIBLE : View.GONE);
+        renderAutoFolders();
         countTv.setText((theme == 1 ? "// ALL_APPS " : "ALL APPS  ") + shown);
+    }
+
+
+    String greeting() {
+        int h = java.util.Calendar.getInstance().get(java.util.Calendar.HOUR_OF_DAY);
+        if (theme == 1) return "// SYSTEM ONLINE";
+        return h < 12 ? "GOOD MORNING" : h < 17 ? "GOOD AFTERNOON" : h < 21 ? "GOOD EVENING" : "GOOD NIGHT";
+    }
+    String storageText() {
+        try {
+            StatFs st = new StatFs(Environment.getDataDirectory().getPath());
+            long free = st.getAvailableBytes() / (1024L*1024*1024);
+            long total = st.getTotalBytes() / (1024L*1024*1024);
+            return "Battery " + batteryText() + "   ·   Storage " + free + " GB free / " + total + " GB";
+        } catch (Exception e) { return "Battery " + batteryText(); }
+    }
+    // ---------- Auto folders: every app sorted below automatically ----------
+    String categoryOf(App a) {
+        String x = (a.pkg + " " + a.label).toLowerCase(Locale.ENGLISH);
+        if (has(x,"whatsapp","messenger","telegram","imo","viber","signal","discord","chat","messages","sms")) return "Chat";
+        if (has(x,"facebook","instagram","tiktok","twitter","snapchat","threads","linkedin","reddit","pinterest")) return "Social";
+        if (has(x,"youtube","netflix","video","movie","player","mxplayer","vlc","hotstar","prime")) return "Video";
+        if (has(x,"spotify","music","audio","song","soundcloud","shazam")) return "Music";
+        if (has(x,"game","freefire","pubg","ludo","candy","clash","racing","football")) return "Games";
+        if (has(x,"bkash","nagad","rocket","bank","pay","wallet","finance","upay")) return "Money";
+        if (has(x,"daraz","shop","store","amazon","alibaba","foodpanda","pathao","uber","pickaboo")) return "Shopping";
+        if (has(x,"camera","photo","gallery","picsart","canva","capcut","editor","snapseed","lightroom")) return "Photo & Edit";
+        if (has(x,"chrome","browser","firefox","opera","google","gmail","drive","docs","sheets","maps","calendar","clock","files","settings","calculator","notes","keep")) return "Google & Tools";
+        if (has(x,"class","school","learn","edu","book","quran","islam","madrasa","dictionary","translate")) return "Study";
+        if (has(x,"phone","contacts","dialer","call")) return "Phone";
+        return "More Apps";
+    }
+    boolean has(String x, String... keys) { for (String k : keys) if (x.contains(k)) return true; return false; }
+    void renderAutoFolders() {
+        if (autoBox == null || autoGrid == null) return;
+        if (!autoFolders || !query.isEmpty() || apps.isEmpty()) { autoBox.setVisibility(View.GONE); return; }
+        Map<String, Folder> cats = new java.util.LinkedHashMap<>();
+        String[] order = {"Chat","Social","Video","Music","Games","Money","Shopping","Photo & Edit","Study","Phone","Google & Tools","More Apps"};
+        for (String o : order) { Folder f = new Folder(); f.name = o; cats.put(o, f); }
+        for (App a : apps) cats.get(categoryOf(a)).pkgs.add(a.pkg);
+        int shownCats = 0;
+        for (Folder f : cats.values()) {
+            if (f.pkgs.isEmpty()) continue;
+            Folder cellF = new Folder(); cellF.name = f.name; cellF.pkgs = f.pkgs;
+            View cell = folderCell(cellF);
+            cell.setOnClickListener(v -> openFolder(cellF));
+            cell.setOnLongClickListener(v -> { Toast.makeText(this, f.name + ": " + f.pkgs.size() + " apps (auto)", Toast.LENGTH_SHORT).show(); return true; });
+            autoGrid.addView(cell); shownCats++;
+        }
+        autoBox.setVisibility(shownCats > 0 ? View.VISIBLE : View.GONE);
+    }
+    // ---------- Control panel (Mono's own, customizable) ----------
+    View controlBtn(String label, View.OnClickListener l) {
+        TextView t = tv(label, 12, fg(), true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(8), dp(18), dp(8), dp(18));
+        t.setBackground(ripple(box(panelStyle == 1 ? Color.argb(18,255,255,255) : cardFill(), cardStroke(), theme == 1 ? 8 : 24)));
+        t.setOnClickListener(l);
+        GridLayout.LayoutParams gp = new GridLayout.LayoutParams();
+        gp.width = 0; gp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
+        gp.setMargins(dp(5), dp(5), dp(5), dp(5));
+        t.setLayoutParams(gp);
+        return t;
+    }
+    void openSettings(String action) {
+        try { startActivity(new Intent(action)); }
+        catch (Exception e) { try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (Exception ignored) {} }
+    }
+    void toggleTorch() {
+        try {
+            CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
+            String id = cm.getCameraIdList()[0];
+            torchOn = !torchOn;
+            cm.setTorchMode(id, torchOn);
+            Toast.makeText(this, "Torch " + (torchOn ? "ON" : "OFF"), Toast.LENGTH_SHORT).show();
+        } catch (Exception e) { Toast.makeText(this, "Torch not available", Toast.LENGTH_SHORT).show(); }
+    }
+    void controlPanel() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(16), dp(10), dp(16), dp(16));
+        sv.addView(body);
+        TextView head = tv(storageText(), 12, dim(), true);
+        body.addView(head);
+        GridLayout g = new GridLayout(this); g.setColumnCount(3);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gp.topMargin = dp(12); g.setLayoutParams(gp);
+        g.addView(controlBtn("Wi-Fi", v -> openSettings(Settings.Panel.ACTION_WIFI)));
+        g.addView(controlBtn("Mobile Data", v -> openSettings(Settings.ACTION_DATA_ROAMING_SETTINGS)));
+        g.addView(controlBtn("Bluetooth", v -> openSettings(Settings.ACTION_BLUETOOTH_SETTINGS)));
+        g.addView(controlBtn("Torch", v -> toggleTorch()));
+        g.addView(controlBtn("Airplane", v -> openSettings(Settings.ACTION_AIRPLANE_MODE_SETTINGS)));
+        g.addView(controlBtn("Location", v -> openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));
+        g.addView(controlBtn("Do Not Disturb", v -> openSettings(Settings.ACTION_ZEN_MODE_SETTINGS)));
+        g.addView(controlBtn("Display", v -> openSettings(Settings.ACTION_DISPLAY_SETTINGS)));
+        g.addView(controlBtn("Lock Screen", v -> openSettings(Settings.ACTION_SECURITY_SETTINGS)));
+        g.addView(controlBtn("Sound", v -> openSettings(Settings.ACTION_SOUND_SETTINGS)));
+        g.addView(controlBtn("Battery", v -> openSettings(Settings.ACTION_BATTERY_SAVER_SETTINGS)));
+        g.addView(controlBtn("Clear All", v -> clearAll()));
+        body.addView(g);
+        // Brightness
+        TextView bt = tv("BRIGHTNESS", 11, dim(), true);
+        LinearLayout.LayoutParams btp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        btp.topMargin = dp(18); bt.setLayoutParams(btp); body.addView(bt);
+        SeekBar bright = new SeekBar(this); bright.setMax(255);
+        try { bright.setProgress(Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128)); } catch (Exception ignored) {}
+        bright.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int prog, boolean user) {
+                if (!user) return;
+                if (Settings.System.canWrite(MainActivity.this)) {
+                    Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+                    Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, Math.max(10, prog));
+                }
+            }
+            public void onStartTrackingTouch(SeekBar s) {
+                if (!Settings.System.canWrite(MainActivity.this)) {
+                    Toast.makeText(MainActivity.this, "Allow Mono to change brightness (one time)", Toast.LENGTH_LONG).show();
+                    try { startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + getPackageName()))); } catch (Exception ignored) {}
+                }
+            }
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        body.addView(bright);
+        // Volume
+        TextView vt = tv("MEDIA VOLUME", 11, dim(), true);
+        LinearLayout.LayoutParams vtp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vtp.topMargin = dp(14); vt.setLayoutParams(vtp); body.addView(vt);
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        SeekBar vol = new SeekBar(this);
+        if (am != null) { vol.setMax(am.getStreamMaxVolume(AudioManager.STREAM_MUSIC)); vol.setProgress(am.getStreamVolume(AudioManager.STREAM_MUSIC)); }
+        vol.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int prog, boolean user) { if (user && am != null) am.setStreamVolume(AudioManager.STREAM_MUSIC, prog, 0); }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        body.addView(vol);
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("◉ Control Panel").setView(sv).setPositiveButton("Done", null).show();
+    }
+    // ---------- Lock screen wallpaper ----------
+    void applyLockWallpaper() {
+        Bitmap bmp = currentWallpaper();
+        if (bmp == null) bmp = builtinWallpaper(wallBuiltin);
+        final Bitmap b = bmp;
+        new Thread(() -> {
+            try {
+                WallpaperManager wm = WallpaperManager.getInstance(this);
+                if (wallTarget == 1) wm.setBitmap(b, null, true, WallpaperManager.FLAG_SYSTEM);
+                else if (wallTarget == 2) wm.setBitmap(b, null, true, WallpaperManager.FLAG_LOCK);
+                else { wm.setBitmap(b, null, true, WallpaperManager.FLAG_SYSTEM); wm.setBitmap(b, null, true, WallpaperManager.FLAG_LOCK); }
+                runOnUiThread(() -> Toast.makeText(this, "Wallpaper applied: " + (wallTarget==1?"Home":wallTarget==2?"Lock screen":"Home + Lock"), Toast.LENGTH_SHORT).show());
+            } catch (Exception e) {
+                runOnUiThread(() -> Toast.makeText(this, "Wallpaper apply failed", Toast.LENGTH_SHORT).show());
+            }
+        }).start();
     }
 
     void launch(App a) {
@@ -815,6 +1011,35 @@ public class MainActivity extends Activity {
         r8.addView(optChip("Clear All setup", ClearService.instance != null, v -> { if (holder[0] != null) holder[0].dismiss(); clearAll(); }));
         r8.addView(optChip("Set default launcher", false, v -> setDefault()));
 
+        LinearLayout r9 = optRow(body, "TOP WIDGET");
+        String[] widgetStyles = {"Glass", "Nothing", "Hacker", "Minimal"};
+        for (int i = 0; i < 4; i++) { final int idx = i;
+            r9.addView(optChip(widgetStyles[i], widgetStyle == i, v -> { widgetStyle = idx; save("widgetStyle", idx); refresh.run(); })); }
+        r9.addView(optChip("Widget " + (showWidget ? "ON" : "OFF"), showWidget, v -> { showWidget = !showWidget; saveB("showWidget", showWidget); refresh.run(); }));
+        LinearLayout r10 = optRow(body, "CONTROL PANEL");
+        r10.addView(optChip("Panel button " + (showControl ? "ON" : "OFF"), showControl, v -> { showControl = !showControl; saveB("showControl", showControl); refresh.run(); }));
+        r10.addView(optChip("Glass panel", panelStyle == 0, v -> { panelStyle = 0; save("panelStyle", 0); refresh.run(); }));
+        r10.addView(optChip("Flat panel", panelStyle == 1, v -> { panelStyle = 1; save("panelStyle", 1); refresh.run(); }));
+        r10.addView(optChip("Open panel", false, v -> { if (holder[0] != null) holder[0].dismiss(); controlPanel(); }));
+        LinearLayout r11 = optRow(body, "LOCK SCREEN");
+        String[] targets = {"Home + Lock", "Home only", "Lock only"};
+        for (int i = 0; i < 3; i++) { final int idx = i;
+            r11.addView(optChip(targets[i], wallTarget == i, v -> { wallTarget = idx; save("wallTarget", idx); refresh.run(); })); }
+        r11.addView(optChip("Apply wallpaper now", false, v -> applyLockWallpaper()));
+        r11.addView(optChip("Lock settings", false, v -> openSettings(Settings.ACTION_SECURITY_SETTINGS)));
+        LinearLayout r12 = optRow(body, "AUTO FOLDERS & SIZE");
+        r12.addView(optChip("Auto folders " + (autoFolders ? "ON" : "OFF"), autoFolders, v -> { autoFolders = !autoFolders; saveB("autoFolders", autoFolders); refresh.run(); }));
+        r12.addView(optChip("Search " + (showSearch ? "ON" : "OFF"), showSearch, v -> { showSearch = !showSearch; saveB("showSearch", showSearch); refresh.run(); }));
+        r12.addView(optChip("Pinned " + (showPinned ? "ON" : "OFF"), showPinned, v -> { showPinned = !showPinned; saveB("showPinned", showPinned); refresh.run(); }));
+        int[] iconSizes = {46, 54, 62};
+        String[] iconSizeNames = {"Icon S", "Icon M", "Icon L"};
+        for (int i = 0; i < 3; i++) { final int sz = iconSizes[i];
+            r12.addView(optChip(iconSizeNames[i], iconSizePref == sz, v -> { iconSizePref = sz; save("iconSize", sz); refresh.run(); })); }
+        int[] clockSizes = {48, 68, 84};
+        String[] clockSizeNames = {"Clock S", "Clock M", "Clock L"};
+        for (int i = 0; i < 3; i++) { final int sz = clockSizes[i];
+            r12.addView(optChip(clockSizeNames[i], clockSizePref == sz, v -> { clockSizePref = sz; save("clockSize", sz); refresh.run(); })); }
+
         holder[0] = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("✦ Customize Mono").setView(sv)
                 .setPositiveButton("Done", null).show();
@@ -848,7 +1073,12 @@ public class MainActivity extends Activity {
     }
     void applySystemWallpaper(Bitmap bmp) {
         new Thread(() -> {
-            try { WallpaperManager.getInstance(this).setBitmap(bmp); } catch (Exception ignored) {}
+            try {
+                WallpaperManager wm = WallpaperManager.getInstance(this);
+                if (wallTarget == 1) wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM);
+                else if (wallTarget == 2) wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK);
+                else { wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_SYSTEM); wm.setBitmap(bmp, null, true, WallpaperManager.FLAG_LOCK); }
+            } catch (Exception ignored) {}
         }).start();
     }
 
