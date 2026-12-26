@@ -86,6 +86,8 @@ public class MainActivity extends Activity {
     boolean showLabels, showClock, showWidget, showControl, autoFolders, showSearch, showPinned;
     boolean hackerRain, hackerScan, hackerTerm, hackerSeconds;
     int clockStyle; boolean clockSeconds;
+    boolean overlayEnabled, overlayShutter, overlayVolume, overlayLock;
+    int folderSizePref;
     int hackerColor, hackerDensity;
     boolean searchOpen = false;
     String appsSignature = "";
@@ -173,6 +175,11 @@ public class MainActivity extends Activity {
         hackerDensity = prefs.getInt("hackerDensity", 1); //0 low 1 mid 2 high
         clockStyle = prefs.getInt("clockStyle", 0); //0 Nothing dot 1 minimal 2 hacker
         clockSeconds = prefs.getBoolean("clockSeconds", false);
+        overlayEnabled = prefs.getBoolean("overlayEnabled", false);
+        overlayShutter = prefs.getBoolean("overlayShutter", true);
+        overlayVolume = prefs.getBoolean("overlayVolume", true);
+        overlayLock = prefs.getBoolean("overlayLock", true);
+        folderSizePref = prefs.getInt("folderSize", 46);
     }
     void save(String k, int v) { prefs.edit().putInt(k, v).apply(); }
     void saveB(String k, boolean v) { prefs.edit().putBoolean(k, v).apply(); }
@@ -187,6 +194,8 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
+        loadPrefs();
+        if (overlayEnabled && Settings.canDrawOverlays(this)) OverlayService.start(this);
         closeSearch(); // v4: keyboard/search never reopens by itself on return
         tick();
         loadApps();
@@ -495,7 +504,7 @@ public class MainActivity extends Activity {
 
         folderBox = new LinearLayout(this); folderBox.setOrientation(LinearLayout.VERTICAL);
         folderBox.addView(sectionTitle("FOLDERS"));
-        folderGrid = new GridLayout(this); folderGrid.setColumnCount(5); // Study Social Chat Media Games in one row
+        folderGrid = new GridLayout(this); folderGrid.setColumnCount(4); // v8: Social Chat Media Games in one row (Study removed)
         folderBox.addView(folderGrid);
         root.addView(folderBox);
 
@@ -507,7 +516,7 @@ public class MainActivity extends Activity {
         grid = new GridLayout(this); grid.setColumnCount(cols);
         root.addView(grid);
 
-        TextView foot = tv("Mono Launcher v7 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v8 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
@@ -652,7 +661,7 @@ public class MainActivity extends Activity {
         cell.setPadding(dp(2), dp(7), dp(2), dp(7)); // v6 small folder cell
         cell.setBackground(ripple(null));
         FrameLayout boxF = new FrameLayout(this);
-        int s = dp(46); // v6 small folder box
+        int s = dp(folderSizePref); // folder size customizable in Customize
         boxF.setLayoutParams(new LinearLayout.LayoutParams(s, s));
         boxF.setBackground(box(cardFill(), cardStroke(), shapeRadius()));
         GridLayout mini = new GridLayout(this);
@@ -809,14 +818,13 @@ public class MainActivity extends Activity {
     }
     // ---------- Auto folders: every app sorted below automatically ----------
     String categoryOf(App a) {
-        // v7: ONLY these 5 auto folders - Study, Social, Chat, Media, Games
+        // v8: ONLY these 4 auto folders - Social, Chat, Media, Games (Study removed)
         String x = (a.pkg + " " + a.label).toLowerCase(Locale.ENGLISH);
         if (has(x,"whatsapp","messenger","telegram","imo","viber","signal","discord","chat","messages","sms")) return "Chat";
         if (has(x,"facebook","instagram","tiktok","twitter","snapchat","threads","linkedin","reddit","pinterest")) return "Social";
         if (has(x,"game","freefire","pubg","ludo","candy","clash","racing","football","chess","carrom")) return "Games";
         if (has(x,"youtube","netflix","video","movie","player","mxplayer","vlc","spotify","music","audio","song","camera","photo","gallery","picsart","canva","capcut","editor","snapseed","lightroom","hotstar")) return "Media";
-        if (has(x,"class","school","learn","edu","book","quran","islam","madrasa","dictionary","translate","study","course","exam")) return "Study";
-        return ""; // other apps stay in All Apps rows below
+        return ""; // Study + other apps stay in All Apps rows below
     }
     boolean has(String x, String... keys) { for (String k : keys) if (x.contains(k)) return true; return false; }
     void renderAutoFolders() {
@@ -828,19 +836,20 @@ public class MainActivity extends Activity {
             return;
         }
         Map<String, Folder> cats = new java.util.LinkedHashMap<>();
-        String[] order = {"Study","Social","Chat","Media","Games"};
+        String[] order = {"Social","Chat","Media","Games"};
         for (String o : order) { Folder f = new Folder(); f.name = o; cats.put(o, f); }
         for (App a : apps) { Folder cf = cats.get(categoryOf(a)); if (cf != null) cf.pkgs.add(a.pkg); }
         int shownCats = 0;
         for (Folder f : cats.values()) {
-            // v7: the 5 folders always stay visible, even if empty
+            if (!prefs.getBoolean("showFolder_" + f.name, true)) continue; // folder customization ON/OFF
+            // v8: the 4 folders always stay visible, even if empty
             Folder cellF = new Folder(); cellF.name = f.name; cellF.pkgs = f.pkgs;
             View cell = folderCell(cellF);
             cell.setOnClickListener(v -> openFolder(cellF));
             cell.setOnLongClickListener(v -> { Toast.makeText(this, f.name + ": " + f.pkgs.size() + " apps (auto)", Toast.LENGTH_SHORT).show(); return true; });
             folderGrid.addView(cell); shownCats++;
         }
-        for (Folder f : folders()) folderGrid.addView(folderCell(f)); // own new folders same place, after the 5
+        for (Folder f : folders()) folderGrid.addView(folderCell(f)); // own new folders same place, after the 4
         folderBox.setVisibility(View.VISIBLE);
     }
     // ---------- Control panel (Mono's own, customizable) ----------
@@ -1104,7 +1113,7 @@ public class MainActivity extends Activity {
         r11.addView(optChip("Apply wallpaper now", false, v -> applyLockWallpaper()));
         r11.addView(optChip("Lock settings", false, v -> openSettings(Settings.ACTION_SECURITY_SETTINGS)));
         LinearLayout r12 = optRow(body, "HOME: FOLDERS & SIZE");
-        r12.addView(optChip("5 folders " + (autoFolders ? "ON" : "OFF"), autoFolders, v -> { autoFolders = !autoFolders; saveB("autoFolders", autoFolders); refresh.run(); }));
+        r12.addView(optChip("4 folders " + (autoFolders ? "ON" : "OFF"), autoFolders, v -> { autoFolders = !autoFolders; saveB("autoFolders", autoFolders); refresh.run(); }));
         r12.addView(optChip("Search " + (showSearch ? "ON" : "OFF"), showSearch, v -> { showSearch = !showSearch; saveB("showSearch", showSearch); refresh.run(); }));
         r12.addView(optChip("Pinned " + (showPinned ? "ON" : "OFF"), showPinned, v -> { showPinned = !showPinned; saveB("showPinned", showPinned); refresh.run(); }));
         int[] iconSizes = {46, 54, 62};
@@ -1122,9 +1131,68 @@ public class MainActivity extends Activity {
             rc.addView(optChip(clockStyles[i], clockStyle == idx, v -> { clockStyle = idx; save("clockStyle", idx); refresh.run(); })); }
         rc.addView(optChip("Seconds " + (clockSeconds ? "ON" : "OFF"), clockSeconds, v -> { clockSeconds = !clockSeconds; saveB("clockSeconds", clockSeconds); refresh.run(); }));
         rc.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
-        TextView note = tv("Note: Android system lock-screen clock ar upor theke nama default control bar launcher diye puropuri bodlano jay na. Mono-r nijer Nothing shutter: home screen-er upor theke swipe down. Lock/Home wallpaper, clock style/size, panel style — sob ekhanei customize hobe.", 11, dim(), false);
+        TextView note = tv("v8: Play Store launcher-gulo overlay + accessibility permission niye upor theke nama shutter, volume bar ar lock screen bodlay — Mono-o ekhon shei route-ei kore. Niche OVERLAY SHUTTER / VOLUME / LOCK section theke ON korun, 2ta permission ekbar din. System PIN/fingerprint bypass hobe na, swipe up korle asol lock khulbe.", 11, dim(), false);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         np.topMargin = dp(16); note.setLayoutParams(np); body.addView(note);
+
+        LinearLayout rf = optRow(body, "FOLDER CUSTOMIZATION");
+        String[] folderNames = {"Social","Chat","Media","Games"};
+        for (String fn : folderNames) {
+            boolean on = prefs.getBoolean("showFolder_" + fn, true);
+            rf.addView(optChip(fn + " " + (on ? "ON" : "OFF"), on, v -> {
+                prefs.edit().putBoolean("showFolder_" + fn, !on).apply(); refresh.run();
+            }));
+        }
+        rf.addView(optChip("+ New folder", false, v -> { if (holder[0] != null) holder[0].dismiss(); newFolder(null); }));
+        LinearLayout rf2 = optRow(body, "FOLDER SIZE");
+        int[] folderSizes = {40, 46, 54};
+        String[] folderSizeNames = {"Folder S", "Folder M", "Folder L"};
+        for (int i = 0; i < 3; i++) { final int sz = folderSizes[i];
+            rf2.addView(optChip(folderSizeNames[i], folderSizePref == sz, v -> { folderSizePref = sz; save("folderSize", sz); refresh.run(); })); }
+
+        LinearLayout ro = optRow(body, "OVERLAY: SHUTTER / VOLUME / LOCK (v8)");
+        ro.addView(optChip("Overlay " + (overlayEnabled ? "ON" : "OFF"), overlayEnabled, v -> {
+            if (!overlayEnabled && !Settings.canDrawOverlays(this)) {
+                if (holder[0] != null) holder[0].dismiss();
+                overlaySetup();
+                return;
+            }
+            overlayEnabled = !overlayEnabled; saveB("overlayEnabled", overlayEnabled);
+            if (overlayEnabled) OverlayService.start(this); else OverlayService.stop(this);
+            refresh.run();
+        }));
+        ro.addView(optChip("Top shutter " + (overlayShutter ? "ON" : "OFF"), overlayShutter, v -> {
+            overlayShutter = !overlayShutter; saveB("overlayShutter", overlayShutter);
+            refreshOverlayService(); refresh.run();
+        }));
+        ro.addView(optChip("Volume panel " + (overlayVolume ? "ON" : "OFF"), overlayVolume, v -> {
+            overlayVolume = !overlayVolume; saveB("overlayVolume", overlayVolume); refresh.run();
+        }));
+        ro.addView(optChip("Lock screen " + (overlayLock ? "ON" : "OFF"), overlayLock, v -> {
+            overlayLock = !overlayLock; saveB("overlayLock", overlayLock);
+            refreshOverlayService(); refresh.run();
+        }));
+        LinearLayout ro2 = optRow(body, "OVERLAY SETUP & PREVIEW");
+        ro2.addView(optChip("Setup permissions", Settings.canDrawOverlays(this) && ClearService.instance != null,
+                v -> { if (holder[0] != null) holder[0].dismiss(); overlaySetup(); }));
+        ro2.addView(optChip("Preview shutter", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            if (Settings.canDrawOverlays(this)) { saveB("overlayEnabled", true); overlayEnabled = true; OverlayService.start(this);
+                handler.postDelayed(() -> { if (OverlayService.instance != null) OverlayService.instance.showShutter(); }, 400);
+            } else overlaySetup();
+        }));
+        ro2.addView(optChip("Preview volume", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            if (Settings.canDrawOverlays(this)) { saveB("overlayEnabled", true); overlayEnabled = true; OverlayService.start(this);
+                handler.postDelayed(() -> { if (OverlayService.instance != null) OverlayService.instance.showVolumePanel(android.media.AudioManager.STREAM_MUSIC); }, 400);
+            } else overlaySetup();
+        }));
+        ro2.addView(optChip("Preview lock screen", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            if (Settings.canDrawOverlays(this)) { saveB("overlayEnabled", true); overlayEnabled = true; OverlayService.start(this);
+                handler.postDelayed(() -> { if (OverlayService.instance != null) OverlayService.instance.showLock(); }, 400);
+            } else overlaySetup();
+        }));
 
         LinearLayout rh = optRow(body, "HACKER CUSTOMIZATION");
         rh.addView(optChip("Matrix rain " + (hackerRain ? "ON" : "OFF"), hackerRain, v -> { hackerRain = !hackerRain; saveB("hackerRain", hackerRain); refresh.run(); }));
@@ -1146,6 +1214,41 @@ public class MainActivity extends Activity {
         holder[0] = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("✦ Customize Mono").setView(sv)
                 .setPositiveButton("Done", null).show();
+    }
+    void refreshOverlayService() {
+        if (overlayEnabled && Settings.canDrawOverlays(this)) {
+            OverlayService.start(this);
+            handler.postDelayed(() -> {
+                if (OverlayService.instance != null) {
+                    Intent i = new Intent(this, OverlayService.class).setAction("REFRESH");
+                    try { startService(i); } catch (Exception ignored) {}
+                }
+            }, 300);
+        }
+    }
+    void overlaySetup() {
+        boolean overlay = Settings.canDrawOverlays(this);
+        boolean access = ClearService.instance != null;
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Overlay shutter / volume / lock setup")
+            .setMessage("Play Store-er launcher/control-center app-gulo ei 2ta permission niyei upor theke nama shutter, volume bar ar lock screen bodlay. Mono-o tai korbe:\n\n"
+                + "1) Display over other apps: " + (overlay ? "ON ✓" : "OFF — ekbar Allow korun") + "\n"
+                + "2) Accessibility Mono Launcher: " + (access ? "ON ✓" : "OFF — volume button dhorar jonno ON korun") + "\n\n"
+                + "Duto ON hole: jekono app theke upor theke swipe down = Mono Nothing shutter, volume button = Mono volume panel, screen lock = Mono lock screen (swipe up korle asol PIN/fingerprint ashbe).")
+            .setPositiveButton(!overlay ? "Allow overlay" : (!access ? "Open Accessibility" : "Turn ON overlay"), (d, w) -> {
+                try {
+                    if (!overlay) startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+                    else if (!access) startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                    else {
+                        overlayEnabled = true; saveB("overlayEnabled", true);
+                        OverlayService.start(this);
+                        Toast.makeText(this, "Mono overlay ON — upor theke swipe down korun", Toast.LENGTH_LONG).show();
+                    }
+                } catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+                // If overlay was just granted, enable on return via onResume check
+                saveB("overlayEnabled", true); overlayEnabled = true;
+            })
+            .setNegativeButton("Later", null).show();
     }
     void pickWallpaper(AlertDialog[] holder) {
         try {

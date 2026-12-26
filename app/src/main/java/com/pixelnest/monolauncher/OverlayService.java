@@ -1,0 +1,613 @@
+package com.pixelnest.monolauncher;
+
+import android.app.KeyguardManager;
+import android.app.Notification;
+import android.app.NotificationChannel;
+import android.app.NotificationManager;
+import android.app.Service;
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.content.SharedPreferences;
+import android.content.pm.ServiceInfo;
+import android.graphics.Canvas;
+import android.graphics.Color;
+import android.graphics.Paint;
+import android.graphics.PixelFormat;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.hardware.camera2.CameraManager;
+import android.media.AudioManager;
+import android.net.Uri;
+import android.os.BatteryManager;
+import android.os.Build;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.provider.Settings;
+import android.view.ContextThemeWrapper;
+import android.view.Gravity;
+import android.view.MotionEvent;
+import android.view.View;
+import android.view.ViewGroup;
+import android.view.WindowManager;
+import android.widget.GridLayout;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.SeekBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/**
+ * Mono overlay surfaces — the same route Play Store control-center / lock-screen
+ * apps use: SYSTEM_ALERT_WINDOW overlay + accessibility. Android never lets a
+ * launcher replace the system shade, lock screen or volume UI itself, so Mono
+ * draws its own Nothing-style shutter, volume panel and lock screen on top.
+ */
+public class OverlayService extends Service {
+    public static OverlayService instance;
+    WindowManager wm;
+    SharedPreferences prefs;
+    Handler handler = new Handler(Looper.getMainLooper());
+    View edgeHandle, shutterView, volumeView, lockView;
+    TextView lockClock, lockDate, lockBattery, volPct;
+    VolumeBar volBar;
+    int volStream = AudioManager.STREAM_MUSIC;
+    boolean torchOn = false;
+    BroadcastReceiver screenReceiver, volumeReceiver;
+    Runnable hideVolumeLater, lockTick;
+
+    int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    boolean pref(String k, boolean def) { return prefs.getBoolean(k, def); }
+    int accent() {
+        int a = prefs.getInt("accent", 0);
+        return a != 0 ? a : Color.rgb(255, 45, 32);
+    }
+    Context themed() { return new ContextThemeWrapper(this, android.R.style.Theme_Material_NoActionBar); }
+    GradientDrawable box(int fill, int stroke, int radius) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(fill); g.setCornerRadius(dp(radius));
+        if (stroke != 0) g.setStroke(dp(1), stroke);
+        return g;
+    }
+    TextView tv(Context c, String s, float size, int color, boolean bold) {
+        TextView t = new TextView(c);
+        t.setText(s); t.setTextSize(size); t.setTextColor(color);
+        t.setTypeface(bold ? Typeface.DEFAULT_BOLD : Typeface.DEFAULT);
+        return t;
+    }
+    WindowManager.LayoutParams overlayParams(int w, int h, int gravity) {
+        WindowManager.LayoutParams lp = new WindowManager.LayoutParams(w, h,
+                WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN
+                        | WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS,
+                PixelFormat.TRANSLUCENT);
+        lp.gravity = gravity;
+        return lp;
+    }
+
+    public static void start(Context c) {
+        if (!Settings.canDrawOverlays(c)) return;
+        try {
+            Intent i = new Intent(c, OverlayService.class);
+            if (Build.VERSION.SDK_INT >= 26) c.startForegroundService(i); else c.startService(i);
+        } catch (Exception ignored) {}
+    }
+    public static void stop(Context c) {
+        try { c.stopService(new Intent(c, OverlayService.class)); } catch (Exception ignored) {}
+    }
+
+    @Override public IBinder onBind(Intent i) { return null; }
+
+    @Override public void onCreate() {
+        super.onCreate();
+        instance = this;
+        prefs = getSharedPreferences("mono", MODE_PRIVATE);
+        wm = (WindowManager) getSystemService(WINDOW_SERVICE);
+        startForegroundNotification();
+        registerReceivers();
+        refreshEdgeHandle();
+    }
+
+    void startForegroundNotification() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            if (Build.VERSION.SDK_INT >= 26 && nm != null) {
+                NotificationChannel ch = new NotificationChannel("mono_overlay", "Mono Overlay", NotificationManager.IMPORTANCE_MIN);
+                ch.setShowBadge(false);
+                nm.createNotificationChannel(ch);
+            }
+            Notification.Builder b = Build.VERSION.SDK_INT >= 26
+                    ? new Notification.Builder(this, "mono_overlay") : new Notification.Builder(this);
+            Notification n = b.setContentTitle("Mono Launcher")
+                    .setContentText("Shutter · Volume · Lock screen overlay ON")
+                    .setSmallIcon(android.R.drawable.ic_dialog_info)
+                    .setOngoing(true).build();
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(42, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+            } else {
+                startForeground(42, n);
+            }
+        } catch (Exception ignored) {}
+    }
+
+    void registerReceivers() {
+        screenReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                String a = i.getAction();
+                if (Intent.ACTION_SCREEN_ON.equals(a) || Intent.ACTION_SCREEN_OFF.equals(a)) {
+                    handler.postDelayed(() -> maybeShowLock(), 250);
+                } else if (Intent.ACTION_USER_PRESENT.equals(a)) {
+                    hideLock();
+                }
+            }
+        };
+        IntentFilter f = new IntentFilter();
+        f.addAction(Intent.ACTION_SCREEN_ON);
+        f.addAction(Intent.ACTION_SCREEN_OFF);
+        f.addAction(Intent.ACTION_USER_PRESENT);
+        registerReceiver(screenReceiver, f);
+
+        volumeReceiver = new BroadcastReceiver() {
+            @Override public void onReceive(Context c, Intent i) {
+                // System volume changed (e.g. from another app) -> show Mono panel too
+                if (pref("overlayVolume", true) && volumeView == null) showVolumePanel(currentStream());
+            }
+        };
+        try { registerReceiver(volumeReceiver, new IntentFilter("android.media.VOLUME_CHANGED_ACTION")); }
+        catch (Exception ignored) {}
+    }
+
+    @Override public int onStartCommand(Intent intent, int flags, int startId) {
+        prefs = getSharedPreferences("mono", MODE_PRIVATE);
+        String action = intent == null ? null : intent.getAction();
+        if ("SHOW_SHUTTER".equals(action)) showShutter();
+        else if ("SHOW_VOLUME".equals(action)) showVolumePanel(currentStream());
+        else if ("REFRESH".equals(action)) { refreshEdgeHandle(); if (!pref("overlayLock", true)) hideLock(); }
+        else refreshEdgeHandle();
+        return START_STICKY;
+    }
+
+    @Override public void onDestroy() {
+        removeView(edgeHandle); edgeHandle = null;
+        hideShutter(); hideVolume(); hideLock();
+        try { unregisterReceiver(screenReceiver); } catch (Exception ignored) {}
+        try { unregisterReceiver(volumeReceiver); } catch (Exception ignored) {}
+        instance = null;
+        super.onDestroy();
+    }
+
+    void removeView(View v) {
+        if (v == null) return;
+        try { wm.removeView(v); } catch (Exception ignored) {}
+    }
+
+    // ---------- Top edge handle: swipe down anywhere -> Mono shutter ----------
+    void refreshEdgeHandle() {
+        removeView(edgeHandle); edgeHandle = null;
+        if (!pref("overlayEnabled", false) || !pref("overlayShutter", true)) return;
+        if (!Settings.canDrawOverlays(this)) return;
+        View handle = new View(themed());
+        handle.setBackgroundColor(Color.TRANSPARENT);
+        final float[] startY = {-1};
+        final boolean[] fired = {false};
+        handle.setOnTouchListener((v, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) { startY[0] = e.getRawY(); fired[0] = false; return true; }
+            if (e.getAction() == MotionEvent.ACTION_MOVE && !fired[0] && startY[0] >= 0
+                    && e.getRawY() - startY[0] > dp(36)) {
+                fired[0] = true; showShutter(); return true;
+            }
+            return true; // consume: system shade does not open, Mono shutter does
+        });
+        WindowManager.LayoutParams lp = overlayParams(
+                WindowManager.LayoutParams.MATCH_PARENT, dp(24), Gravity.TOP | Gravity.START);
+        lp.x = 0; lp.y = 0;
+        try { wm.addView(handle, lp); edgeHandle = handle; } catch (Exception ignored) {}
+    }
+
+    // ---------- Shutter / control panel overlay ----------
+    public void showShutter() {
+        if (shutterView != null || !Settings.canDrawOverlays(this)) return;
+        Context c = themed();
+        LinearLayout dim = new LinearLayout(c);
+        dim.setOrientation(LinearLayout.VERTICAL);
+        dim.setBackgroundColor(Color.argb(150, 0, 0, 0));
+        dim.setOnClickListener(v -> hideShutter());
+
+        LinearLayout panel = new LinearLayout(c);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(20), dp(34), dp(20), dp(22));
+        panel.setBackground(box(Color.rgb(10, 10, 10), Color.rgb(42, 42, 42), 30));
+        panel.setOnClickListener(v -> {}); // taps inside panel do not close
+        final float[] py = {-1};
+        panel.setOnTouchListener((v, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) py[0] = e.getRawY();
+            else if (e.getAction() == MotionEvent.ACTION_MOVE && py[0] >= 0 && py[0] - e.getRawY() > dp(90)) {
+                hideShutter(); return true;
+            }
+            return false;
+        });
+
+        LinearLayout head = new LinearLayout(c); head.setGravity(Gravity.CENTER_VERTICAL);
+        TextView clock = tv(c, new SimpleDateFormat("HH:mm", Locale.ENGLISH).format(new Date()), 34, Color.WHITE, true);
+        clock.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        clock.setLetterSpacing(0.1f);
+        head.addView(clock);
+        View dot = new View(c);
+        dot.setBackground(box(accent(), 0, 6));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(9), dp(9));
+        dlp.setMargins(dp(8), 0, 0, 0); dot.setLayoutParams(dlp);
+        head.addView(dot);
+        head.addView(new View(c), new LinearLayout.LayoutParams(0, 1, 1));
+        TextView close = tv(c, "✕", 20, Color.rgb(180, 180, 180), true);
+        close.setPadding(dp(14), dp(8), dp(6), dp(8));
+        close.setOnClickListener(v -> hideShutter());
+        head.addView(close);
+        panel.addView(head);
+        TextView date = tv(c, new SimpleDateFormat("EEE  dd MMM yyyy", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH)
+                + "   ·   " + batteryText(), 11, Color.rgb(165, 165, 165), true);
+        date.setLetterSpacing(0.2f);
+        panel.addView(date);
+
+        ScrollView sv = new ScrollView(c);
+        LinearLayout body = new LinearLayout(c);
+        body.setOrientation(LinearLayout.VERTICAL);
+        sv.addView(body);
+        panel.addView(sv, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+
+        GridLayout g = new GridLayout(c); g.setColumnCount(3);
+        LinearLayout.LayoutParams gp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        gp.topMargin = dp(16); g.setLayoutParams(gp);
+        g.addView(tile(c, "Wi-Fi", wifiOn(), v -> openSettings(Settings.Panel.ACTION_WIFI)));
+        g.addView(tile(c, "Mobile Data", false, v -> openSettings(Settings.ACTION_DATA_ROAMING_SETTINGS)));
+        g.addView(tile(c, "Bluetooth", bluetoothOn(), v -> openSettings(Settings.ACTION_BLUETOOTH_SETTINGS)));
+        g.addView(tile(c, "Torch", torchOn, v -> { toggleTorch(); hideShutter(); showShutter(); }));
+        g.addView(tile(c, "Airplane", airplaneOn(), v -> openSettings(Settings.ACTION_AIRPLANE_MODE_SETTINGS)));
+        g.addView(tile(c, "Location", locationOn(), v -> openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));
+        g.addView(tile(c, "Do Not Disturb", dndOn(), v -> openSettings(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
+        g.addView(tile(c, "Lock Screen", false, v -> openSettings(Settings.ACTION_SECURITY_SETTINGS)));
+        g.addView(tile(c, "Clear All", false, v -> {
+            hideShutter();
+            if (ClearService.instance != null) ClearService.instance.clearAll();
+            else Toast.makeText(this, "Accessibility-তে Mono ON করুন", Toast.LENGTH_LONG).show();
+        }));
+        body.addView(g);
+
+        body.addView(sliderTitle(c, "BRIGHTNESS"));
+        SeekBar bright = new SeekBar(c); bright.setMax(255);
+        try { bright.setProgress(Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128)); } catch (Exception ignored) {}
+        bright.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int prog, boolean user) {
+                if (!user) return;
+                if (Settings.System.canWrite(OverlayService.this)) {
+                    Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
+                    Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, Math.max(10, prog));
+                }
+            }
+            public void onStartTrackingTouch(SeekBar s) {
+                if (!Settings.System.canWrite(OverlayService.this)) {
+                    Toast.makeText(OverlayService.this, "Brightness permission একবার দিন", Toast.LENGTH_LONG).show();
+                    openSettings(Settings.ACTION_MANAGE_WRITE_SETTINGS, true);
+                }
+            }
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        body.addView(bright);
+
+        body.addView(sliderTitle(c, "MEDIA VOLUME"));
+        body.addView(volumeSeek(c, AudioManager.STREAM_MUSIC));
+        body.addView(sliderTitle(c, "RING VOLUME"));
+        body.addView(volumeSeek(c, AudioManager.STREAM_RING));
+
+        TextView hint = tv(c, "Swipe up to close  ·  MONO ●", 10, Color.rgb(120, 120, 120), false);
+        hint.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hp.topMargin = dp(14); hint.setLayoutParams(hp);
+        body.addView(hint);
+
+        dim.addView(panel, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        dim.addView(new View(c), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        WindowManager.LayoutParams lp = overlayParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.START);
+        try { wm.addView(dim, lp); shutterView = dim; } catch (Exception ignored) {}
+    }
+    TextView sliderTitle(Context c, String s) {
+        TextView t = tv(c, s, 11, Color.rgb(165, 165, 165), true);
+        t.setLetterSpacing(0.2f);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = dp(16); p.bottomMargin = dp(4); t.setLayoutParams(p);
+        return t;
+    }
+    SeekBar volumeSeek(Context c, int stream) {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        SeekBar sb = new SeekBar(c);
+        if (am != null) { sb.setMax(am.getStreamMaxVolume(stream)); sb.setProgress(am.getStreamVolume(stream)); }
+        sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int prog, boolean user) {
+                if (user && am != null) am.setStreamVolume(stream, prog, 0);
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        return sb;
+    }
+    View tile(Context c, String label, boolean on, View.OnClickListener l) {
+        LinearLayout t = new LinearLayout(c);
+        t.setOrientation(LinearLayout.VERTICAL); t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(6), dp(16), dp(6), dp(16));
+        t.setBackground(box(on ? Color.WHITE : Color.rgb(24, 24, 24), on ? Color.WHITE : Color.rgb(48, 48, 48), 22));
+        View dot = new View(c);
+        dot.setBackground(box(on ? accent() : Color.rgb(90, 90, 90), 0, 6));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(8), dp(8));
+        dlp.bottomMargin = dp(8); dot.setLayoutParams(dlp);
+        t.addView(dot);
+        TextView labelTv = tv(c, label, 12, on ? Color.BLACK : Color.WHITE, true);
+        labelTv.setGravity(Gravity.CENTER);
+        t.addView(labelTv);
+        t.setOnClickListener(l);
+        GridLayout.LayoutParams gp = new GridLayout.LayoutParams();
+        gp.width = 0; gp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
+        gp.setMargins(dp(5), dp(5), dp(5), dp(5));
+        t.setLayoutParams(gp);
+        return t;
+    }
+    void hideShutter() { removeView(shutterView); shutterView = null; }
+
+    boolean wifiOn() {
+        try {
+            android.net.wifi.WifiManager w = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            return w != null && w.isWifiEnabled();
+        } catch (Exception e) { return false; }
+    }
+    boolean bluetoothOn() {
+        try {
+            android.bluetooth.BluetoothAdapter a = android.bluetooth.BluetoothAdapter.getDefaultAdapter();
+            return a != null && a.isEnabled();
+        } catch (Exception e) { return false; }
+    }
+    boolean airplaneOn() {
+        try { return Settings.Global.getInt(getContentResolver(), Settings.Global.AIRPLANE_MODE_ON, 0) == 1; }
+        catch (Exception e) { return false; }
+    }
+    boolean locationOn() {
+        try { return Settings.Secure.getInt(getContentResolver(), Settings.Secure.LOCATION_MODE, 0) != 0; }
+        catch (Exception e) { return false; }
+    }
+    boolean dndOn() {
+        try {
+            NotificationManager nm = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+            return nm != null && nm.getCurrentInterruptionFilter() != NotificationManager.INTERRUPTION_FILTER_ALL;
+        } catch (Exception e) { return false; }
+    }
+    void toggleTorch() {
+        try {
+            CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
+            String id = cm.getCameraIdList()[0];
+            torchOn = !torchOn;
+            cm.setTorchMode(id, torchOn);
+        } catch (Exception ignored) {}
+    }
+    void openSettings(String action) { openSettings(action, false); }
+    void openSettings(String action, boolean withPackage) {
+        hideShutter();
+        try {
+            Intent i = withPackage ? new Intent(action, Uri.parse("package:" + getPackageName())) : new Intent(action);
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            startActivity(i);
+        } catch (Exception e) {
+            try {
+                Intent i = new Intent(Settings.ACTION_SETTINGS);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+            } catch (Exception ignored) {}
+        }
+    }
+    String batteryText() {
+        try {
+            Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (i == null) return "";
+            int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            int pct = scale > 0 ? Math.round(level * 100f / scale) : level;
+            return "Battery " + pct + "%";
+        } catch (Exception e) { return ""; }
+    }
+
+    // ---------- Volume panel overlay ----------
+    int currentStream() {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        return (am != null && am.isMusicActive()) ? AudioManager.STREAM_MUSIC : AudioManager.STREAM_RING;
+    }
+    public void adjustVolume(int direction) {
+        // direction: +1 up, -1 down, 0 mute toggle. Called from accessibility key filter,
+        // so the system volume UI never appears — only Mono's panel.
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) return;
+        volStream = currentStream();
+        if (direction == 0) {
+            am.adjustStreamVolume(volStream, AudioManager.ADJUST_TOGGLE_MUTE, 0);
+        } else {
+            am.adjustStreamVolume(volStream,
+                    direction > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
+        }
+        showVolumePanel(volStream);
+    }
+    public void showVolumePanel(int stream) {
+        if (!Settings.canDrawOverlays(this)) return;
+        volStream = stream;
+        if (volumeView != null) { updateVolumePanel(); scheduleHideVolume(); return; }
+        Context c = themed();
+        LinearLayout card = new LinearLayout(c);
+        card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER_HORIZONTAL);
+        card.setPadding(dp(10), dp(16), dp(10), dp(16));
+        card.setBackground(box(Color.rgb(12, 12, 12), Color.rgb(52, 52, 52), 34));
+
+        TextView plus = tv(c, "+", 24, Color.WHITE, true);
+        plus.setGravity(Gravity.CENTER); plus.setPadding(dp(16), dp(4), dp(16), dp(4));
+        plus.setOnClickListener(v -> adjustVolume(1));
+        card.addView(plus);
+
+        volBar = new VolumeBar(c);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(34), dp(190));
+        blp.topMargin = dp(8); blp.bottomMargin = dp(8);
+        volBar.setLayoutParams(blp);
+        card.addView(volBar);
+
+        volPct = tv(c, "0%", 13, Color.WHITE, true);
+        volPct.setGravity(Gravity.CENTER);
+        card.addView(volPct);
+        TextView streamName = tv(c, stream == AudioManager.STREAM_MUSIC ? "MEDIA" : "RING", 9, Color.rgb(150, 150, 150), true);
+        streamName.setGravity(Gravity.CENTER); streamName.setLetterSpacing(0.2f);
+        card.addView(streamName);
+
+        TextView minus = tv(c, "−", 24, Color.WHITE, true);
+        minus.setGravity(Gravity.CENTER); minus.setPadding(dp(16), dp(4), dp(16), dp(4));
+        minus.setOnClickListener(v -> adjustVolume(-1));
+        card.addView(minus);
+
+        WindowManager.LayoutParams lp = overlayParams(
+                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
+                Gravity.END | Gravity.CENTER_VERTICAL);
+        lp.x = dp(14);
+        try { wm.addView(card, lp); volumeView = card; } catch (Exception ignored) { return; }
+        updateVolumePanel();
+        scheduleHideVolume();
+    }
+    void updateVolumePanel() {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) return;
+        int max = Math.max(1, am.getStreamMaxVolume(volStream));
+        int cur = am.getStreamVolume(volStream);
+        if (volPct != null) volPct.setText(Math.round(cur * 100f / max) + "%");
+        if (volBar != null) { volBar.fraction = cur / (float) max; volBar.invalidate(); }
+    }
+    void scheduleHideVolume() {
+        if (hideVolumeLater != null) handler.removeCallbacks(hideVolumeLater);
+        hideVolumeLater = this::hideVolume;
+        handler.postDelayed(hideVolumeLater, 2600);
+    }
+    void hideVolume() { removeView(volumeView); volumeView = null; volBar = null; volPct = null; }
+
+    class VolumeBar extends View {
+        float fraction = 0f;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        VolumeBar(Context c) { super(c); }
+        @Override protected void onDraw(Canvas canvas) {
+            float w = getWidth(), h = getHeight();
+            float trackW = dp(10), x = (w - trackW) / 2f;
+            p.setColor(Color.rgb(48, 48, 48));
+            canvas.drawRoundRect(x, 0, x + trackW, h, trackW / 2, trackW / 2, p);
+            float fillH = h * Math.max(0f, Math.min(1f, fraction));
+            p.setColor(Color.WHITE);
+            canvas.drawRoundRect(x, h - fillH, x + trackW, h, trackW / 2, trackW / 2, p);
+            p.setColor(accent());
+            canvas.drawCircle(w / 2f, h - fillH, dp(9), p);
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getAction() == MotionEvent.ACTION_DOWN || e.getAction() == MotionEvent.ACTION_MOVE) {
+                float frac = 1f - Math.max(0f, Math.min(1f, e.getY() / Math.max(1, getHeight())));
+                AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+                if (am != null) {
+                    int max = am.getStreamMaxVolume(volStream);
+                    am.setStreamVolume(volStream, Math.round(frac * max), 0);
+                }
+                updateVolumePanel(); scheduleHideVolume();
+                return true;
+            }
+            return super.onTouchEvent(e);
+        }
+    }
+
+    // ---------- Lock screen overlay ----------
+    void maybeShowLock() {
+        if (!pref("overlayEnabled", false) || !pref("overlayLock", true)) return;
+        if (!Settings.canDrawOverlays(this)) return;
+        try {
+            KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
+            if (km != null && km.isKeyguardLocked()) showLock();
+        } catch (Exception ignored) {}
+    }
+    public void showLock() {
+        if (lockView != null || !Settings.canDrawOverlays(this)) return;
+        Context c = themed();
+        LinearLayout root = new LinearLayout(c);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);
+        root.setPadding(dp(28), dp(90), dp(28), dp(40));
+        root.setBackgroundColor(Color.BLACK);
+
+        TextView brand = tv(c, "MONO", 13, Color.rgb(165, 165, 165), true);
+        brand.setLetterSpacing(0.4f); brand.setGravity(Gravity.CENTER);
+        root.addView(brand);
+        View dot = new View(c);
+        dot.setBackground(box(accent(), 0, 6));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(10), dp(10));
+        dlp.topMargin = dp(12); dlp.gravity = Gravity.CENTER_HORIZONTAL;
+        dot.setLayoutParams(dlp);
+        root.addView(dot);
+
+        lockClock = tv(c, "00:00", 84, Color.WHITE, true);
+        lockClock.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
+        lockClock.setLetterSpacing(0.08f); lockClock.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        clp.topMargin = dp(36); lockClock.setLayoutParams(clp);
+        root.addView(lockClock);
+
+        lockDate = tv(c, "", 13, Color.rgb(180, 180, 180), true);
+        lockDate.setLetterSpacing(0.25f); lockDate.setGravity(Gravity.CENTER);
+        root.addView(lockDate);
+        lockBattery = tv(c, batteryText(), 12, Color.rgb(140, 140, 140), false);
+        lockBattery.setGravity(Gravity.CENTER);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        blp.topMargin = dp(10); lockBattery.setLayoutParams(blp);
+        root.addView(lockBattery);
+
+        root.addView(new View(c), new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+
+        TextView unlock = tv(c, "↑  Swipe up to unlock", 15, Color.WHITE, true);
+        unlock.setGravity(Gravity.CENTER);
+        unlock.setPadding(dp(24), dp(16), dp(24), dp(16));
+        unlock.setBackground(box(Color.rgb(22, 22, 22), Color.rgb(52, 52, 52), 30));
+        unlock.setOnClickListener(v -> hideLock()); // reveals system PIN/fingerprint — never bypasses it
+        root.addView(unlock);
+
+        final float[] sy = {-1};
+        root.setOnTouchListener((v, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) sy[0] = e.getRawY();
+            else if (e.getAction() == MotionEvent.ACTION_MOVE && sy[0] >= 0 && sy[0] - e.getRawY() > dp(90)) {
+                hideLock(); return true;
+            }
+            return false;
+        });
+
+        WindowManager.LayoutParams lp = overlayParams(
+                WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT, Gravity.TOP | Gravity.START);
+        lp.flags |= WindowManager.LayoutParams.FLAG_SHOW_WHEN_LOCKED;
+        try { wm.addView(root, lp); lockView = root; } catch (Exception ignored) { return; }
+        updateLockClock();
+        if (lockTick != null) handler.removeCallbacks(lockTick);
+        lockTick = new Runnable() {
+            public void run() {
+                if (lockView == null) return;
+                updateLockClock();
+                handler.postDelayed(this, 1000);
+            }
+        };
+        handler.postDelayed(lockTick, 1000);
+    }
+    void updateLockClock() {
+        if (lockClock != null) lockClock.setText(new SimpleDateFormat("HH:mm", Locale.ENGLISH).format(new Date()));
+        if (lockDate != null) lockDate.setText(new SimpleDateFormat("EEE  dd MMM yyyy", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH));
+        if (lockBattery != null) lockBattery.setText(batteryText());
+    }
+    void hideLock() {
+        if (lockTick != null) handler.removeCallbacks(lockTick);
+        removeView(lockView); lockView = null; lockClock = null; lockDate = null; lockBattery = null;
+    }
+}

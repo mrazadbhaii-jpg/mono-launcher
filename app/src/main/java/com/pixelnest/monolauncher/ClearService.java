@@ -8,6 +8,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.provider.Settings;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.WindowManager;
 import android.view.accessibility.AccessibilityEvent;
 import android.view.accessibility.AccessibilityNodeInfo;
@@ -24,7 +25,39 @@ public class ClearService extends AccessibilityService {
     boolean overlayShown = false;
     long recentsAt = 0;
 
-    @Override protected void onServiceConnected() { instance = this; }
+    @Override protected void onServiceConnected() {
+        instance = this;
+        // Keep Mono overlay (shutter/volume/lock) alive when accessibility is on
+        try {
+            boolean enabled = getSharedPreferences("mono", MODE_PRIVATE).getBoolean("overlayEnabled", false);
+            if (enabled && Settings.canDrawOverlays(this)) OverlayService.start(this);
+        } catch (Exception ignored) {}
+    }
+
+    @Override protected boolean onKeyEvent(KeyEvent event) {
+        // Volume buttons -> Mono Nothing volume panel instead of system volume UI.
+        // Same route Play Store volume-panel apps use (accessibility key filter).
+        try {
+            int code = event.getKeyCode();
+            if (code == KeyEvent.KEYCODE_VOLUME_UP || code == KeyEvent.KEYCODE_VOLUME_DOWN
+                    || code == KeyEvent.KEYCODE_VOLUME_MUTE) {
+                boolean enabled = getSharedPreferences("mono", MODE_PRIVATE).getBoolean("overlayEnabled", false);
+                boolean volPanel = getSharedPreferences("mono", MODE_PRIVATE).getBoolean("overlayVolume", true);
+                if (enabled && volPanel && Settings.canDrawOverlays(this)) {
+                    if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                        if (OverlayService.instance == null) OverlayService.start(this);
+                        int dir = code == KeyEvent.KEYCODE_VOLUME_UP ? 1
+                                : code == KeyEvent.KEYCODE_VOLUME_DOWN ? -1 : 0;
+                        handler.postDelayed(() -> {
+                            if (OverlayService.instance != null) OverlayService.instance.adjustVolume(dir);
+                        }, OverlayService.instance == null ? 350 : 0);
+                    }
+                    return true; // consume: system volume bar does not show
+                }
+            }
+        } catch (Exception ignored) {}
+        return super.onKeyEvent(event);
+    }
     @Override public void onInterrupt() {}
     @Override public boolean onUnbind(android.content.Intent intent) { hideOverlay(); instance = null; return super.onUnbind(intent); }
 
