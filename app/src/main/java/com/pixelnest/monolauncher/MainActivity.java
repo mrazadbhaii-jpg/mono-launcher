@@ -130,13 +130,13 @@ public class MainActivity extends Activity {
         if (theme == 2) return Color.argb(42, 255, 255, 255);
         if (theme == 3) return Color.rgb(242,242,242);
         if (theme == 1) return Color.argb(28, 0, 255, 90);
-        return Color.argb(22, 255, 255, 255);
+        return Color.rgb(17,17,17); // Nothing OS flat panel
     }
     int cardStroke() {
         if (theme == 2) return Color.argb(80, 255, 255, 255);
         if (theme == 1) return Color.argb(100, 0, 255, 90);
         if (theme == 3) return Color.rgb(222,222,222);
-        return Color.argb(50, 255, 255, 255);
+        return Color.rgb(38,38,38); // Nothing OS thin border
     }
     RippleDrawable ripple(Drawable bgd) {
         return new RippleDrawable(ColorStateList.valueOf(Color.argb(60, Color.red(accent()), Color.green(accent()), Color.blue(accent()))), bgd, null);
@@ -190,32 +190,26 @@ public class MainActivity extends Activity {
     }
     @Override protected void onPause() { super.onPause(); hideKeyboard(); if (search != null) search.clearFocus(); }
     @Override public void onBackPressed() {
-        if (searchOpen) closeSearch();
+        if (searchOpen || !query.isEmpty() || (search != null && search.hasFocus())) { closeSearch(); render(); }
         // launcher: back does nothing else (never reopen keyboard)
     }
     void closeSearch() {
+        // v6: search bar stays visible like before; only query/focus/keyboard clear
         searchOpen = false; query = "";
-        if (search != null) { if (search.getText().length() > 0) search.setText(""); search.clearFocus(); search.setFocusable(false); search.setFocusableInTouchMode(false); }
-        if (searchBox != null) searchBox.setVisibility(View.GONE);
+        if (search != null) { if (search.getText().length() > 0) search.setText(""); search.clearFocus(); }
+        if (root != null) { root.setFocusable(true); root.setFocusableInTouchMode(true); root.requestFocus(); }
         hideKeyboard();
     }
     void openSearch() {
         searchOpen = true;
-        if (searchBox != null) searchBox.setVisibility(View.VISIBLE);
-        if (search != null) {
-            search.setFocusable(true); search.setFocusableInTouchMode(true); search.requestFocus();
-            handler.postDelayed(() -> {
-                InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-                if (imm != null && searchOpen) imm.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT);
-            }, 80);
-        }
+        if (search != null) search.requestFocus();
     }
     float touchStartY = -1; boolean shutterFired = false;
     @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
         // Custom shutter: swipe down from very top of home -> Mono control panel
         if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) { touchStartY = e.getRawY(); shutterFired = false; }
         else if (e.getAction() == android.view.MotionEvent.ACTION_MOVE && !shutterFired && touchStartY >= 0
-                && touchStartY < dp(110) && e.getRawY() - touchStartY > dp(85) && !searchOpen) {
+                && touchStartY < dp(110) && e.getRawY() - touchStartY > dp(85) && !(search != null && search.hasFocus())) {
             shutterFired = true; controlPanel();
             return true;
         }
@@ -229,16 +223,18 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
     }
 
+    Runnable tickRunnable;
     void tick() {
-        handler.removeCallbacksAndMessages(null);
+        if (tickRunnable != null) handler.removeCallbacks(tickRunnable);
         Runnable r = new Runnable() { public void run() {
             if (clock != null) {
                 clock.setText(new SimpleDateFormat(theme == 1 && hackerSeconds ? "HH:mm:ss" : "HH:mm", Locale.ENGLISH).format(new Date()));
-                dateTv.setText(new SimpleDateFormat("EEE  dd MMM yyyy", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH));
+                if (dateTv != null) dateTv.setText(new SimpleDateFormat("EEE  dd MMM yyyy", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH));
             }
             if (batteryTv != null) batteryTv.setText(batteryText());
             handler.postDelayed(this, theme == 1 && hackerSeconds ? 1000 : 30000);
         }};
+        tickRunnable = r;
         handler.post(r);
     }
     String batteryText() {
@@ -270,7 +266,7 @@ public class MainActivity extends Activity {
         return t;
     }
     TextView sectionTitle(String s) {
-        TextView t = tv(theme == 1 ? "// " + s : s, 11, dim(), true);
+        TextView t = tv(theme == 1 ? "// " + s : (theme == 0 ? s + "  ●" : s), 11, dim(), true);
         t.setLetterSpacing(0.25f);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         p.topMargin = dp(28); p.bottomMargin = dp(12); t.setLayoutParams(p);
@@ -402,18 +398,13 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams tbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tbp.setMargins(dp(10), 0, 0, 0); themeBtn.setLayoutParams(tbp);
         top.addView(themeBtn);
-        TextView searchBtn = chip("⌕", v -> { if (searchOpen) closeSearch(); else openSearch(); });
-        LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sbp.setMargins(dp(8), 0, 0, 0); searchBtn.setLayoutParams(sbp);
-        searchBtn.setVisibility(showSearch ? View.VISIBLE : View.GONE);
-        top.addView(searchBtn);
         root.addView(top);
 
         // ---- Premium top widget (customizable) ----
         LinearLayout widget = new LinearLayout(this);
         widget.setOrientation(LinearLayout.VERTICAL);
         widget.setPadding(dp(20), dp(18), dp(20), dp(18));
-        int wFill = widgetStyle == 3 ? 0 : (widgetStyle == 1 ? Color.argb(18,255,255,255) : cardFill());
+        int wFill = widgetStyle == 3 ? 0 : (theme == 0 ? Color.rgb(13,13,13) : (widgetStyle == 1 ? Color.argb(18,255,255,255) : cardFill()));
         int wStroke = widgetStyle == 3 ? 0 : cardStroke();
         widget.setBackground(box(wFill, wStroke, theme == 1 ? 8 : 28));
         LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -421,6 +412,7 @@ public class MainActivity extends Activity {
         TextView greet = tv(greeting(), 11, accent(), true); greet.setLetterSpacing(0.25f);
         widget.addView(greet);
         clock = tv("00:00", theme == 1 ? Math.min(clockSizePref, 56) : clockSizePref, fg(), theme != 0);
+        if (theme == 0) { clock.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL)); clock.setLetterSpacing(0.04f); }
         clock.setVisibility(showClock ? View.VISIBLE : View.GONE);
         widget.addView(clock);
         LinearLayout dateRow = new LinearLayout(this); dateRow.setGravity(Gravity.CENTER_VERTICAL);
@@ -447,16 +439,17 @@ public class MainActivity extends Activity {
         root.addView(widget);
 
         searchBox = new LinearLayout(this); searchBox.setOrientation(LinearLayout.VERTICAL);
-        searchBox.setVisibility(searchOpen ? View.VISIBLE : View.GONE);
+        searchBox.setVisibility(showSearch ? View.VISIBLE : View.GONE);
         search = new EditText(this);
-        search.setFocusable(false); search.setFocusableInTouchMode(false);
-        search.setHint(theme == 1 ? "> search_apps_" : "Search apps");
+        search.setFocusable(true); search.setFocusableInTouchMode(true);
+        search.setHint(theme == 1 ? "> search_apps_" : "⌕  Search apps");
+        search.setOnFocusChangeListener((v, has) -> searchOpen = has);
         search.setHintTextColor(dim()); search.setTextColor(fg()); search.setTextSize(15);
         search.setTypeface(font(false)); search.setSingleLine(true);
         search.setPadding(dp(18), dp(15), dp(18), dp(15));
         search.setBackground(box(cardFill(), cardStroke(), theme == 1 ? 6 : 26));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        sp.topMargin = dp(24); search.setLayoutParams(sp);
+        sp.topMargin = dp(16); search.setLayoutParams(sp);
         // v4: never restore query/focus on rebuild - that reopened keyboard
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s,int a,int b,int c){}
@@ -485,7 +478,7 @@ public class MainActivity extends Activity {
 
         folderBox = new LinearLayout(this); folderBox.setOrientation(LinearLayout.VERTICAL);
         folderBox.addView(sectionTitle("FOLDERS"));
-        folderGrid = new GridLayout(this); folderGrid.setColumnCount(cols);
+        folderGrid = new GridLayout(this); folderGrid.setColumnCount(Math.min(5, cols + 1)); // v6 small folders
         folderBox.addView(folderGrid);
         root.addView(folderBox);
 
@@ -495,24 +488,23 @@ public class MainActivity extends Activity {
         pinnedBox.addView(pinnedRow);
         root.addView(pinnedBox);
 
-        autoBox = new LinearLayout(this); autoBox.setOrientation(LinearLayout.VERTICAL);
-        autoBox.addView(sectionTitle("AUTO FOLDERS"));
-        autoGrid = new GridLayout(this); autoGrid.setColumnCount(cols);
-        autoBox.addView(autoGrid);
-        root.addView(autoBox);
+        // v6: auto folders live inside the same FOLDERS section (no separate AUTO FOLDERS)
+        autoBox = folderBox; autoGrid = folderGrid;
 
         countTv = sectionTitle("ALL APPS");
         root.addView(countTv);
         grid = new GridLayout(this); grid.setColumnCount(cols);
         root.addView(grid);
 
-        TextView foot = tv("Mono Launcher v4 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v6 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
         root.addView(foot);
 
         setContentView(frame);
+        root.setFocusable(true); root.setFocusableInTouchMode(true); root.requestFocus();
+        if (search != null) search.clearFocus();
         tick();
     }
     Runnable renderLater = this::render;
@@ -530,7 +522,7 @@ public class MainActivity extends Activity {
             for (ResolveInfo ri : list) {
                 String pkg = ri.activityInfo.packageName;
                 if (pkg.equals(getPackageName())) continue;
-                if (!seen.add(pkg + "/" + ri.activityInfo.name)) continue;
+                if (!seen.add(pkg)) continue; // one entry per app
                 App a = new App();
                 a.label = ri.loadLabel(pm).toString();
                 a.pkg = pkg; a.cls = ri.activityInfo.name;
@@ -545,6 +537,7 @@ public class MainActivity extends Activity {
                 loadingApps = false;
                 if (newSig.equals(appsSignature) && !apps.isEmpty()) return; // v4 anti-lag: unchanged, no re-render
                 appsSignature = newSig;
+                iconCache.clear();
                 apps = out;
                 byPkg.clear();
                 for (App a : apps) if (!byPkg.containsKey(a.pkg)) byPkg.put(a.pkg, a);
@@ -586,7 +579,7 @@ public class MainActivity extends Activity {
         FrameLayout iconBox = new FrameLayout(this);
         int iconSize = dp(iconSizePref);
         iconBox.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
-        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : Color.argb(90, 30, 30, 30), cardStroke(), shapeRadius()));
+        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : (theme == 0 ? Color.rgb(24,24,24) : Color.argb(90, 30, 30, 30)), cardStroke(), shapeRadius()));
         ImageView iv = new ImageView(this);
         iv.setImageBitmap(iconBitmap(a));
         int pad = dp(9);
@@ -645,15 +638,15 @@ public class MainActivity extends Activity {
     View folderCell(Folder f) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL); cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(dp(4), dp(12), dp(4), dp(12));
+        cell.setPadding(dp(2), dp(7), dp(2), dp(7)); // v6 small folder cell
         cell.setBackground(ripple(null));
         FrameLayout boxF = new FrameLayout(this);
-        int s = dp(iconSizePref);
+        int s = dp(46); // v6 small folder box
         boxF.setLayoutParams(new LinearLayout.LayoutParams(s, s));
         boxF.setBackground(box(cardFill(), cardStroke(), shapeRadius()));
         GridLayout mini = new GridLayout(this);
         mini.setColumnCount(2);
-        mini.setPadding(dp(7), dp(7), dp(7), dp(7));
+        mini.setPadding(dp(5), dp(5), dp(5), dp(5));
         int shown = 0;
         for (String pkg : f.pkgs) {
             App a = byPkg.get(pkg);
@@ -661,7 +654,7 @@ public class MainActivity extends Activity {
             ImageView iv = new ImageView(this);
             iv.setImageBitmap(iconBitmap(a));
             GridLayout.LayoutParams gp = new GridLayout.LayoutParams();
-            gp.width = dp(18); gp.height = dp(18);
+            gp.width = dp(15); gp.height = dp(15);
             gp.setMargins(dp(1), dp(1), dp(1), dp(1));
             iv.setLayoutParams(gp);
             mini.addView(iv); shown++;
@@ -675,11 +668,11 @@ public class MainActivity extends Activity {
         }
         cell.addView(boxF);
         if (showLabels) {
-            TextView label = tv(f.name, 11, fg(), true);
+            TextView label = tv(f.name, 10, fg(), true);
             label.setGravity(Gravity.CENTER); label.setMaxLines(1);
             label.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(7); label.setLayoutParams(lp);
+            lp.topMargin = dp(5); label.setLayoutParams(lp);
             cell.addView(label);
         }
         cell.setOnClickListener(v -> openFolder(f));
@@ -774,16 +767,16 @@ public class MainActivity extends Activity {
 
     void render() {
         if (grid == null) return;
-        grid.removeAllViews(); pinnedRow.removeAllViews(); folderGrid.removeAllViews(); if (autoGrid != null) autoGrid.removeAllViews();
+        grid.removeAllViews(); pinnedRow.removeAllViews(); folderGrid.removeAllViews();
         List<Folder> fs = folders();
-        if (query.isEmpty() && !fs.isEmpty()) {
-            folderBox.setVisibility(View.VISIBLE);
-            for (Folder f : fs) folderGrid.addView(folderCell(f));
+        if (query.isEmpty()) {
+            for (Folder f : fs) folderGrid.addView(folderCell(f)); // own folders here too
+            folderBox.setVisibility(fs.isEmpty() && !autoFolders ? View.GONE : View.VISIBLE);
         } else folderBox.setVisibility(View.GONE);
         Set<String> pins = pinned();
         int shown = 0, pinShown = 0;
         for (App a : apps) {
-            if (pins.contains(a.pkg) && query.isEmpty() && pinShown < cols * 2) { pinnedRow.addView(appCell(a, true, 0)); pinShown++; }
+            if (pins.contains(a.pkg) && query.isEmpty()) { pinnedRow.addView(appCell(a, true, 0)); pinShown++; }
             if (!query.isEmpty() && !a.label.toLowerCase(Locale.ENGLISH).contains(query)) continue;
             grid.addView(appCell(a, true, 0)); shown++;
         }
@@ -820,16 +813,17 @@ public class MainActivity extends Activity {
         if (has(x,"chrome","browser","firefox","opera","google","gmail","drive","docs","sheets","maps","calendar","clock","files","settings","calculator","notes","keep")) return "Google & Tools";
         if (has(x,"class","school","learn","edu","book","quran","islam","madrasa","dictionary","translate")) return "Study";
         if (has(x,"phone","contacts","dialer","call")) return "Phone";
-        return "More Apps";
+        if (has(x,"tool","utility","cleaner","vpn","file manager","download","qr","scanner","recorder","weather","news","health","fitness")) return "Google & Tools";
+        return ""; // v6: no More Apps folder, stays in All Apps
     }
     boolean has(String x, String... keys) { for (String k : keys) if (x.contains(k)) return true; return false; }
     void renderAutoFolders() {
         if (autoBox == null || autoGrid == null) return;
-        if (!autoFolders || !query.isEmpty() || apps.isEmpty()) { autoBox.setVisibility(View.GONE); return; }
+        if (!autoFolders || !query.isEmpty() || apps.isEmpty()) return;
         Map<String, Folder> cats = new java.util.LinkedHashMap<>();
-        String[] order = {"Chat","Social","Video","Music","Games","Money","Shopping","Photo & Edit","Study","Phone","Google & Tools","More Apps"};
+        String[] order = {"Chat","Social","Video","Music","Games","Money","Shopping","Photo & Edit","Study","Phone","Google & Tools"};
         for (String o : order) { Folder f = new Folder(); f.name = o; cats.put(o, f); }
-        for (App a : apps) cats.get(categoryOf(a)).pkgs.add(a.pkg);
+        for (App a : apps) { Folder cf = cats.get(categoryOf(a)); if (cf != null) cf.pkgs.add(a.pkg); }
         int shownCats = 0;
         for (Folder f : cats.values()) {
             if (f.pkgs.isEmpty()) continue;
@@ -837,9 +831,10 @@ public class MainActivity extends Activity {
             View cell = folderCell(cellF);
             cell.setOnClickListener(v -> openFolder(cellF));
             cell.setOnLongClickListener(v -> { Toast.makeText(this, f.name + ": " + f.pkgs.size() + " apps (auto)", Toast.LENGTH_SHORT).show(); return true; });
-            autoGrid.addView(cell); shownCats++;
+            folderGrid.addView(cell); shownCats++;
         }
-        autoBox.setVisibility(shownCats > 0 ? View.VISIBLE : View.GONE);
+        if (shownCats == 0 && folderGrid.getChildCount() == 0) folderBox.setVisibility(View.GONE);
+        else if (query.isEmpty()) folderBox.setVisibility(View.VISIBLE);
     }
     // ---------- Control panel (Mono's own, customizable) ----------
     View controlBtn(String label, View.OnClickListener l) {
