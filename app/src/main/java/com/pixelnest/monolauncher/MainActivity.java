@@ -84,10 +84,15 @@ public class MainActivity extends Activity {
     int theme, accentPref, iconMode, iconShape, cols, wallMode, wallBuiltin, wallDim;
     int widgetStyle, iconSizePref, clockSizePref, wallTarget, panelStyle;
     boolean showLabels, showClock, showWidget, showControl, autoFolders, showSearch, showPinned;
+    boolean hackerRain, hackerScan, hackerTerm, hackerSeconds;
+    int hackerColor, hackerDensity;
+    boolean searchOpen = false;
+    String appsSignature = "";
+    LinearLayout searchBox;
     String wallUri = "";
     SharedPreferences prefs;
-    LinearLayout root, pinnedRow, pinnedBox, folderBox, autoBox;
-    GridLayout grid, folderGrid, autoGrid;
+    LinearLayout root, pinnedBox, folderBox, autoBox;
+    GridLayout grid, folderGrid, autoGrid, pinnedRow;
     TextView clock, dateTv, countTv, batteryTv;
     EditText search;
     List<App> apps = new ArrayList<>();
@@ -103,8 +108,9 @@ public class MainActivity extends Activity {
     static class Folder { String name; List<String> pkgs = new ArrayList<>(); }
 
     int bg() { return theme == 3 ? Color.rgb(250,250,250) : Color.BLACK; }
-    int fg() { return theme == 1 ? Color.rgb(0,255,90) : (theme == 3 ? Color.BLACK : Color.WHITE); }
-    int dim() { return theme == 1 ? Color.rgb(0,170,65) : (theme == 3 ? Color.rgb(110,110,110) : Color.rgb(165,165,165)); }
+    int hackerFg() { return hackerColor==1?Color.rgb(0,230,255):hackerColor==2?Color.rgb(255,190,0):hackerColor==3?Color.rgb(255,60,60):Color.rgb(0,255,90); }
+    int fg() { return theme == 1 ? hackerFg() : (theme == 3 ? Color.BLACK : Color.WHITE); }
+    int dim() { return theme == 1 ? Color.argb(190, Color.red(hackerFg()), Color.green(hackerFg()), Color.blue(hackerFg())) : (theme == 3 ? Color.rgb(110,110,110) : Color.rgb(165,165,165)); }
     int accent() {
         if (accentPref != 0) return accentPref;
         return theme == 0 ? Color.rgb(255,45,32) : fg();
@@ -158,6 +164,12 @@ public class MainActivity extends Activity {
         autoFolders = prefs.getBoolean("autoFolders", true);
         showSearch = prefs.getBoolean("showSearch", true);
         showPinned = prefs.getBoolean("showPinned", true);
+        hackerRain = prefs.getBoolean("hackerRain", true);
+        hackerScan = prefs.getBoolean("hackerScan", true);
+        hackerTerm = prefs.getBoolean("hackerTerm", true);
+        hackerSeconds = prefs.getBoolean("hackerSeconds", true);
+        hackerColor = prefs.getInt("hackerColor", 0);
+        hackerDensity = prefs.getInt("hackerDensity", 1); //0 low 1 mid 2 high
     }
     void save(String k, int v) { prefs.edit().putInt(k, v).apply(); }
     void saveB(String k, boolean v) { prefs.edit().putBoolean(k, v).apply(); }
@@ -172,16 +184,48 @@ public class MainActivity extends Activity {
     }
     @Override protected void onResume() {
         super.onResume();
+        closeSearch(); // v4: keyboard/search never reopens by itself on return
         tick();
-        loadApps(); // new installs / uninstalls show up (v1 bug fix)
+        loadApps();
     }
+    @Override protected void onPause() { super.onPause(); hideKeyboard(); if (search != null) search.clearFocus(); }
     @Override public void onBackPressed() {
-        if (!query.isEmpty() && search != null) { search.setText(""); hideKeyboard(); }
+        if (searchOpen) closeSearch();
+        // launcher: back does nothing else (never reopen keyboard)
+    }
+    void closeSearch() {
+        searchOpen = false; query = "";
+        if (search != null) { if (search.getText().length() > 0) search.setText(""); search.clearFocus(); search.setFocusable(false); search.setFocusableInTouchMode(false); }
+        if (searchBox != null) searchBox.setVisibility(View.GONE);
+        hideKeyboard();
+    }
+    void openSearch() {
+        searchOpen = true;
+        if (searchBox != null) searchBox.setVisibility(View.VISIBLE);
+        if (search != null) {
+            search.setFocusable(true); search.setFocusableInTouchMode(true); search.requestFocus();
+            handler.postDelayed(() -> {
+                InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+                if (imm != null && searchOpen) imm.showSoftInput(search, InputMethodManager.SHOW_IMPLICIT);
+            }, 80);
+        }
+    }
+    float touchStartY = -1; boolean shutterFired = false;
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e) {
+        // Custom shutter: swipe down from very top of home -> Mono control panel
+        if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) { touchStartY = e.getRawY(); shutterFired = false; }
+        else if (e.getAction() == android.view.MotionEvent.ACTION_MOVE && !shutterFired && touchStartY >= 0
+                && touchStartY < dp(110) && e.getRawY() - touchStartY > dp(85) && !searchOpen) {
+            shutterFired = true; controlPanel();
+            return true;
+        }
+        return super.dispatchTouchEvent(e);
     }
     void hideKeyboard() {
         try {
             InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
-            if (imm != null && getCurrentFocus() != null) imm.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(), 0);
+            View f = getCurrentFocus();
+            imm.hideSoftInputFromWindow((f != null ? f : getWindow().getDecorView()).getWindowToken(), 0);
         } catch (Exception ignored) {}
     }
 
@@ -189,11 +233,11 @@ public class MainActivity extends Activity {
         handler.removeCallbacksAndMessages(null);
         Runnable r = new Runnable() { public void run() {
             if (clock != null) {
-                clock.setText(new SimpleDateFormat(theme == 1 ? "HH:mm:ss" : "HH:mm", Locale.ENGLISH).format(new Date()));
+                clock.setText(new SimpleDateFormat(theme == 1 && hackerSeconds ? "HH:mm:ss" : "HH:mm", Locale.ENGLISH).format(new Date()));
                 dateTv.setText(new SimpleDateFormat("EEE  dd MMM yyyy", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH));
             }
             if (batteryTv != null) batteryTv.setText(batteryText());
-            handler.postDelayed(this, theme == 1 ? 1000 : 15000);
+            handler.postDelayed(this, theme == 1 && hackerSeconds ? 1000 : 30000);
         }};
         handler.post(r);
     }
@@ -316,6 +360,20 @@ public class MainActivity extends Activity {
             frame.addView(dimView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         }
 
+        if (theme == 1 && hackerRain) {
+            RainView rain = new RainView(this);
+            frame.addView(rain, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        if (theme == 1 && hackerScan) {
+            View scan = new View(this) {
+                Paint sp2 = new Paint();
+                protected void onDraw(Canvas c) {
+                    sp2.setColor(Color.argb(26, 0, 0, 0));
+                    for (int y = 0; y < getHeight(); y += dp(4)) c.drawRect(0, y, getWidth(), y + dp(2), sp2);
+                }
+            };
+            frame.addView(scan, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
         root = new LinearLayout(this);
@@ -344,6 +402,11 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams tbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         tbp.setMargins(dp(10), 0, 0, 0); themeBtn.setLayoutParams(tbp);
         top.addView(themeBtn);
+        TextView searchBtn = chip("⌕", v -> { if (searchOpen) closeSearch(); else openSearch(); });
+        LinearLayout.LayoutParams sbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        sbp.setMargins(dp(8), 0, 0, 0); searchBtn.setLayoutParams(sbp);
+        searchBtn.setVisibility(showSearch ? View.VISIBLE : View.GONE);
+        top.addView(searchBtn);
         root.addView(top);
 
         // ---- Premium top widget (customizable) ----
@@ -373,11 +436,20 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         stp.topMargin = dp(10); stats.setLayoutParams(stp);
         widget.addView(stats);
+        if (theme == 1 && hackerTerm) {
+            TextView term = tv("> whoami\n  azad@mono:~$ ./launcher --premium\n> apps_sorted ✓  shutter_ready ✓  clear_all ✓", 11, dim(), false);
+            LinearLayout.LayoutParams tp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            tp.topMargin = dp(12); term.setLayoutParams(tp); term.setLineSpacing(dp(3), 1f);
+            widget.addView(term);
+        }
         widget.setOnClickListener(v -> controlPanel());
         widget.setVisibility(showWidget ? View.VISIBLE : View.GONE);
         root.addView(widget);
 
+        searchBox = new LinearLayout(this); searchBox.setOrientation(LinearLayout.VERTICAL);
+        searchBox.setVisibility(searchOpen ? View.VISIBLE : View.GONE);
         search = new EditText(this);
+        search.setFocusable(false); search.setFocusableInTouchMode(false);
         search.setHint(theme == 1 ? "> search_apps_" : "Search apps");
         search.setHintTextColor(dim()); search.setTextColor(fg()); search.setTextSize(15);
         search.setTypeface(font(false)); search.setSingleLine(true);
@@ -385,7 +457,7 @@ public class MainActivity extends Activity {
         search.setBackground(box(cardFill(), cardStroke(), theme == 1 ? 6 : 26));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sp.topMargin = dp(24); search.setLayoutParams(sp);
-        if (!query.isEmpty()) { search.setText(query); search.setSelection(query.length()); }
+        // v4: never restore query/focus on rebuild - that reopened keyboard
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s,int a,int b,int c){}
             public void onTextChanged(CharSequence s,int a,int b,int c){
@@ -395,8 +467,8 @@ public class MainActivity extends Activity {
             }
             public void afterTextChanged(Editable s){}
         });
-        search.setVisibility(showSearch ? View.VISIBLE : View.GONE);
-        root.addView(search);
+        searchBox.addView(search);
+        root.addView(searchBox);
 
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
@@ -419,11 +491,8 @@ public class MainActivity extends Activity {
 
         pinnedBox = new LinearLayout(this); pinnedBox.setOrientation(LinearLayout.VERTICAL);
         pinnedBox.addView(sectionTitle("PINNED"));
-        HorizontalScrollView pinScroll = new HorizontalScrollView(this);
-        pinScroll.setHorizontalScrollBarEnabled(false);
-        pinnedRow = new LinearLayout(this);
-        pinScroll.addView(pinnedRow);
-        pinnedBox.addView(pinScroll);
+        pinnedRow = new GridLayout(this); pinnedRow.setColumnCount(cols);
+        pinnedBox.addView(pinnedRow);
         root.addView(pinnedBox);
 
         autoBox = new LinearLayout(this); autoBox.setOrientation(LinearLayout.VERTICAL);
@@ -437,7 +506,7 @@ public class MainActivity extends Activity {
         grid = new GridLayout(this); grid.setColumnCount(cols);
         root.addView(grid);
 
-        TextView foot = tv("Mono Launcher v3 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v4 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
@@ -469,8 +538,13 @@ public class MainActivity extends Activity {
                 out.add(a);
             }
             Collections.sort(out, (x, y) -> x.label.compareToIgnoreCase(y.label));
+            StringBuilder sig = new StringBuilder();
+            for (App a : out) sig.append(a.pkg).append('|').append(a.label).append(';');
+            final String newSig = sig.toString();
             runOnUiThread(() -> {
                 loadingApps = false;
+                if (newSig.equals(appsSignature) && !apps.isEmpty()) return; // v4 anti-lag: unchanged, no re-render
+                appsSignature = newSig;
                 apps = out;
                 byPkg.clear();
                 for (App a : apps) if (!byPkg.containsKey(a.pkg)) byPkg.put(a.pkg, a);
@@ -485,7 +559,7 @@ public class MainActivity extends Activity {
         String key = a.pkg + "|" + iconMode + "|" + accent();
         Bitmap cached = iconCache.get(key);
         if (cached != null) return cached;
-        int size = dp(96);
+        int size = dp(72);
         Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
         Canvas c = new Canvas(bmp);
         if (a.icon != null) {
@@ -508,8 +582,7 @@ public class MainActivity extends Activity {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL); cell.setGravity(Gravity.CENTER_HORIZONTAL);
         cell.setPadding(dp(4), dp(12), dp(4), dp(12));
-        if (theme == 2 || theme == 1) cell.setBackground(ripple(box(cardFill(), cardStroke(), theme == 1 ? 8 : 22)));
-        else cell.setBackground(ripple(null));
+        cell.setBackground(ripple(null)); // v4 anti-lag: no per-cell card drawable
         FrameLayout iconBox = new FrameLayout(this);
         int iconSize = dp(iconSizePref);
         iconBox.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
@@ -710,7 +783,7 @@ public class MainActivity extends Activity {
         Set<String> pins = pinned();
         int shown = 0, pinShown = 0;
         for (App a : apps) {
-            if (pins.contains(a.pkg) && query.isEmpty() && pinShown < 8) { pinnedRow.addView(appCell(a, false, 78)); pinShown++; }
+            if (pins.contains(a.pkg) && query.isEmpty() && pinShown < cols * 2) { pinnedRow.addView(appCell(a, true, 0)); pinShown++; }
             if (!query.isEmpty() && !a.label.toLowerCase(Locale.ENGLISH).contains(query)) continue;
             grid.addView(appCell(a, true, 0)); shown++;
         }
@@ -1040,6 +1113,23 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 3; i++) { final int sz = clockSizes[i];
             r12.addView(optChip(clockSizeNames[i], clockSizePref == sz, v -> { clockSizePref = sz; save("clockSize", sz); refresh.run(); })); }
 
+        LinearLayout rh = optRow(body, "HACKER CUSTOMIZATION");
+        rh.addView(optChip("Matrix rain " + (hackerRain ? "ON" : "OFF"), hackerRain, v -> { hackerRain = !hackerRain; saveB("hackerRain", hackerRain); refresh.run(); }));
+        rh.addView(optChip("Scanlines " + (hackerScan ? "ON" : "OFF"), hackerScan, v -> { hackerScan = !hackerScan; saveB("hackerScan", hackerScan); refresh.run(); }));
+        rh.addView(optChip("Terminal text " + (hackerTerm ? "ON" : "OFF"), hackerTerm, v -> { hackerTerm = !hackerTerm; saveB("hackerTerm", hackerTerm); refresh.run(); }));
+        rh.addView(optChip("Seconds clock " + (hackerSeconds ? "ON" : "OFF"), hackerSeconds, v -> { hackerSeconds = !hackerSeconds; saveB("hackerSeconds", hackerSeconds); refresh.run(); }));
+        LinearLayout rh2 = optRow(body, "HACKER COLOR & RAIN DENSITY");
+        String[] hcols = {"Green", "Cyan", "Amber", "Red"};
+        for (int i = 0; i < 4; i++) { final int idx = i;
+            rh2.addView(optChip(hcols[i], hackerColor == i, v -> { hackerColor = idx; save("hackerColor", idx); iconCache.clear(); refresh.run(); })); }
+        String[] dens = {"Rain Low", "Rain Mid", "Rain High"};
+        for (int i = 0; i < 3; i++) { final int idx = i;
+            rh2.addView(optChip(dens[i], hackerDensity == i, v -> { hackerDensity = idx; save("hackerDensity", idx); refresh.run(); })); }
+        LinearLayout rh3 = optRow(body, "SHUTTER & RECENTS CLEAR");
+        rh3.addView(optChip("Open shutter panel", false, v -> { if (holder[0] != null) holder[0].dismiss(); controlPanel(); }));
+        rh3.addView(optChip("Recents CLEAR button setup", false, v -> { if (holder[0] != null) holder[0].dismiss(); recentsClearSetup(); }));
+        rh3.addView(optChip("Clear All setup", ClearService.instance != null, v -> { if (holder[0] != null) holder[0].dismiss(); clearAll(); }));
+
         holder[0] = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("✦ Customize Mono").setView(sv)
                 .setPositiveButton("Done", null).show();
@@ -1104,6 +1194,43 @@ public class MainActivity extends Activity {
                 .setNegativeButton("Later", null).show();
     }
 
+    void recentsClearSetup() {
+        // Floating CLEAR button inside system Recents needs overlay permission + accessibility
+        boolean overlay = Settings.canDrawOverlays(this);
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Recents CLEAR button")
+            .setMessage("Recent tabs screen-এর ভিতরে Mono-র CLEAR ALL button দেখাতে ২টা permission লাগবে (একবার):\n\n1) Display over other apps: " + (overlay ? "ON ✓" : "OFF") + "\n2) Accessibility Mono Launcher: " + (ClearService.instance != null ? "ON ✓" : "OFF") + "\n\nদুটো ON হলে recents খুললেই নিচে CLEAR ALL button আসবে।")
+            .setPositiveButton(overlay ? "Open Accessibility" : "Allow overlay", (d, w) -> {
+                try {
+                    if (!overlay) startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
+                    else startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
+                } catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+            })
+            .setNegativeButton("Later", null).show();
+    }
+    class RainView extends View {
+        Paint rp = new Paint(Paint.ANTI_ALIAS_FLAG);
+        java.util.Random rnd = new java.util.Random(7);
+        int[] drops; String chars = "01<>/{}[]#$%&*+=;:MONOAZAD";
+        RainView(Context c) { super(c); rp.setTypeface(Typeface.MONOSPACE); rp.setTextSize(dp(15)); setClickable(false); }
+        protected void onDraw(Canvas c) {
+            int colW = dp(hackerDensity == 0 ? 34 : hackerDensity == 2 ? 18 : 25);
+            int colsN = Math.max(1, getWidth() / colW);
+            if (drops == null || drops.length != colsN) { drops = new int[colsN]; for (int i = 0; i < colsN; i++) drops[i] = rnd.nextInt(Math.max(1, getHeight())); }
+            int base = hackerFg();
+            for (int i = 0; i < colsN; i++) {
+                for (int j = 0; j < 7; j++) {
+                    int y = drops[i] - j * dp(19);
+                    if (y < 0 || y > getHeight()) continue;
+                    rp.setColor(Color.argb(Math.max(12, 120 - j * 17), Color.red(base), Color.green(base), Color.blue(base)));
+                    c.drawText(String.valueOf(chars.charAt(rnd.nextInt(chars.length()))), i * colW + dp(4), y, rp);
+                }
+                drops[i] += dp(19);
+                if (drops[i] - 7 * dp(19) > getHeight()) drops[i] = rnd.nextInt(dp(120));
+            }
+            postInvalidateDelayed(140);
+        }
+    }
     void setDefault() {
         try {
             RoleManager rm = (RoleManager) getSystemService(Context.ROLE_SERVICE);
