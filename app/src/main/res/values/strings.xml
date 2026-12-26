@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Mono Launcher</string>
+    <string name="accessibility_desc">Mono Launcher CLEAR ALL: recents screen খুলে Clear all বাটনে চাপ দেয়, যাতে সব tab একসাথে clear হয়। অন্য কিছু পড়ে না বা পাঠায় না।</string>
+</resources>

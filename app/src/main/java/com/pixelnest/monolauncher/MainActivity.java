@@ -1,24 +1,36 @@
 package com.pixelnest.monolauncher;
 
 import android.app.Activity;
+import android.app.ActivityManager;
 import android.app.AlertDialog;
 import android.app.WallpaperManager;
 import android.app.role.RoleManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
+import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
+import android.content.res.ColorStateList;
 import android.graphics.Bitmap;
+import android.graphics.BitmapFactory;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.ColorMatrix;
 import android.graphics.ColorMatrixColorFilter;
+import android.graphics.Paint;
+import android.graphics.PorterDuff;
+import android.graphics.PorterDuffColorFilter;
+import android.graphics.RadialGradient;
+import android.graphics.Shader;
 import android.graphics.Typeface;
+import android.graphics.drawable.BitmapDrawable;
 import android.graphics.drawable.Drawable;
 import android.graphics.drawable.GradientDrawable;
+import android.graphics.drawable.RippleDrawable;
 import android.net.Uri;
+import android.os.BatteryManager;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -28,52 +40,74 @@ import android.text.TextWatcher;
 import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.WindowInsetsController;
+import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.GridLayout;
+import android.widget.HorizontalScrollView;
 import android.widget.ImageView;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
+import java.io.InputStream;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Date;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
+import java.util.Random;
 import java.util.Set;
 
 public class MainActivity extends Activity {
-    // Themes: 0 Nothing, 1 Hacker, 2 Glass, 3 Paper
     static final String[] THEME_NAMES = {"NOTHING", "HACKER", "GLASS", "PAPER"};
-    int theme;
+    static final int[] ACCENTS = {0, Color.rgb(255,45,32), Color.WHITE, Color.rgb(0,230,90),
+            Color.rgb(40,140,255), Color.rgb(255,140,0), Color.rgb(170,90,255),
+            Color.rgb(255,80,160), Color.rgb(255,210,0), Color.rgb(0,220,220)};
+    static final String[] ACCENT_NAMES = {"Auto","Red","White","Green","Blue","Orange","Purple","Pink","Yellow","Cyan"};
+    static final String[] BUILTIN_WALLS = {"Black","Nothing Dots","Hacker Code","Glass Glow","Paper Dots"};
+
+    int theme, accentPref, iconMode, iconShape, cols, wallMode, wallBuiltin, wallDim;
+    boolean showLabels, showClock;
+    String wallUri = "";
     SharedPreferences prefs;
-    LinearLayout root, pinnedRow, pinnedBox;
-    GridLayout grid;
-    TextView clock, dateTv, themeBtn, countTv;
+    LinearLayout root, pinnedRow, pinnedBox, folderBox;
+    GridLayout grid, folderGrid;
+    TextView clock, dateTv, countTv, batteryTv;
     EditText search;
     List<App> apps = new ArrayList<>();
+    Map<String, App> byPkg = new HashMap<>();
+    Map<String, Bitmap> iconCache = new HashMap<>();
     String query = "";
     Handler handler = new Handler(Looper.getMainLooper());
+    boolean loadingApps = false;
+    Bitmap wallBitmap;
 
-    static class App {
-        String label, pkg, cls;
-        Drawable icon;
-    }
+    static class App { String label, pkg, cls; Drawable icon; }
+    static class Folder { String name; List<String> pkgs = new ArrayList<>(); }
 
-    int bg() { return theme == 3 ? Color.WHITE : Color.BLACK; }
+    int bg() { return theme == 3 ? Color.rgb(250,250,250) : Color.BLACK; }
     int fg() { return theme == 1 ? Color.rgb(0,255,90) : (theme == 3 ? Color.BLACK : Color.WHITE); }
-    int dim() { return theme == 1 ? Color.rgb(0,160,60) : (theme == 3 ? Color.rgb(110,110,110) : Color.rgb(150,150,150)); }
-    int accent() { return theme == 0 ? Color.rgb(255,45,32) : fg(); }
+    int dim() { return theme == 1 ? Color.rgb(0,170,65) : (theme == 3 ? Color.rgb(110,110,110) : Color.rgb(165,165,165)); }
+    int accent() {
+        if (accentPref != 0) return accentPref;
+        return theme == 0 ? Color.rgb(255,45,32) : fg();
+    }
     Typeface font(boolean bold) {
         if (theme == 1) return Typeface.create(Typeface.MONOSPACE, bold ? Typeface.BOLD : Typeface.NORMAL);
         return Typeface.create("sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL);
     }
     int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
-
     GradientDrawable box(int fill, int stroke, int radius) {
         GradientDrawable g = new GradientDrawable();
         g.setColor(fill); g.setCornerRadius(dp(radius));
@@ -81,27 +115,59 @@ public class MainActivity extends Activity {
         return g;
     }
     int cardFill() {
-        if (theme == 2) return Color.argb(38, 255, 255, 255);
+        if (theme == 2) return Color.argb(42, 255, 255, 255);
         if (theme == 3) return Color.rgb(242,242,242);
-        return Color.TRANSPARENT;
+        if (theme == 1) return Color.argb(28, 0, 255, 90);
+        return Color.argb(22, 255, 255, 255);
     }
     int cardStroke() {
-        if (theme == 2) return Color.argb(70, 255, 255, 255);
-        if (theme == 1) return Color.argb(90, 0, 255, 90);
-        if (theme == 3) return Color.rgb(225,225,225);
-        return Color.argb(45, 255, 255, 255);
+        if (theme == 2) return Color.argb(80, 255, 255, 255);
+        if (theme == 1) return Color.argb(100, 0, 255, 90);
+        if (theme == 3) return Color.rgb(222,222,222);
+        return Color.argb(50, 255, 255, 255);
     }
+    RippleDrawable ripple(Drawable bgd) {
+        return new RippleDrawable(ColorStateList.valueOf(Color.argb(60, Color.red(accent()), Color.green(accent()), Color.blue(accent()))), bgd, null);
+    }
+
+    void loadPrefs() {
+        theme = prefs.getInt("theme", 0);
+        accentPref = prefs.getInt("accent", 0);
+        iconMode = prefs.getInt("iconMode", 0);      // 0 gray 1 color 2 tint
+        iconShape = prefs.getInt("iconShape", 0);    // 0 circle 1 squircle 2 square
+        cols = prefs.getInt("cols", 4);
+        showLabels = prefs.getBoolean("labels", true);
+        showClock = prefs.getBoolean("clock", true);
+        wallMode = prefs.getInt("wallMode", 0);      // 0 none 1 custom 2 builtin
+        wallBuiltin = prefs.getInt("wallBuiltin", 0);
+        wallDim = prefs.getInt("wallDim", 45);
+        wallUri = prefs.getString("wallUri", "");
+    }
+    void save(String k, int v) { prefs.edit().putInt(k, v).apply(); }
+    void saveB(String k, boolean v) { prefs.edit().putBoolean(k, v).apply(); }
 
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("mono", MODE_PRIVATE);
-        theme = prefs.getInt("theme", 0);
+        loadPrefs();
         buildUi();
         loadApps();
         tick();
     }
-    @Override protected void onResume() { super.onResume(); tick(); if (!apps.isEmpty()) render(); }
-    @Override public void onBackPressed() { /* launcher: stay home */ if (search != null) search.setText(""); }
+    @Override protected void onResume() {
+        super.onResume();
+        tick();
+        loadApps(); // new installs / uninstalls show up (v1 bug fix)
+    }
+    @Override public void onBackPressed() {
+        if (!query.isEmpty() && search != null) { search.setText(""); hideKeyboard(); }
+    }
+    void hideKeyboard() {
+        try {
+            InputMethodManager imm = (InputMethodManager) getSystemService(INPUT_METHOD_SERVICE);
+            if (imm != null && getCurrentFocus() != null) imm.hideSoftInputFromWindow(getCurrentFocus().getWindowToken(), 0);
+        } catch (Exception ignored) {}
+    }
 
     void tick() {
         handler.removeCallbacksAndMessages(null);
@@ -110,9 +176,22 @@ public class MainActivity extends Activity {
                 clock.setText(new SimpleDateFormat(theme == 1 ? "HH:mm:ss" : "HH:mm", Locale.ENGLISH).format(new Date()));
                 dateTv.setText(new SimpleDateFormat("EEE  dd MMM yyyy", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH));
             }
+            if (batteryTv != null) batteryTv.setText(batteryText());
             handler.postDelayed(this, theme == 1 ? 1000 : 15000);
         }};
         handler.post(r);
+    }
+    String batteryText() {
+        try {
+            Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (i == null) return "";
+            int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+            int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            int status = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+            boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL;
+            int pct = scale > 0 ? Math.round(level * 100f / scale) : level;
+            return (charging ? "⚡ " : "") + pct + "%";
+        } catch (Exception e) { return ""; }
     }
 
     TextView tv(String s, float size, int color, boolean bold) {
@@ -123,108 +202,217 @@ public class MainActivity extends Activity {
     TextView chip(String s, View.OnClickListener l) {
         TextView t = tv(s, 11, fg(), true);
         t.setGravity(Gravity.CENTER);
-        t.setPadding(dp(14), dp(8), dp(14), dp(8));
-        t.setBackground(box(cardFill(), cardStroke(), 20));
+        t.setPadding(dp(16), dp(10), dp(16), dp(10));
+        t.setBackground(ripple(box(cardFill(), cardStroke(), theme == 1 ? 6 : 22)));
         t.setOnClickListener(l);
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         p.setMargins(0, 0, dp(8), 0); t.setLayoutParams(p);
         return t;
     }
+    TextView sectionTitle(String s) {
+        TextView t = tv(theme == 1 ? "// " + s : s, 11, dim(), true);
+        t.setLetterSpacing(0.25f);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = dp(28); p.bottomMargin = dp(12); t.setLayoutParams(p);
+        return t;
+    }
+
+    Bitmap currentWallpaper() {
+        if (wallBitmap != null) return wallBitmap;
+        try {
+            if (wallMode == 1 && !wallUri.isEmpty()) {
+                InputStream in = getContentResolver().openInputStream(Uri.parse(wallUri));
+                BitmapFactory.Options o = new BitmapFactory.Options(); o.inSampleSize = 2;
+                wallBitmap = BitmapFactory.decodeStream(in, null, o);
+                if (in != null) in.close();
+            } else if (wallMode == 2) {
+                wallBitmap = builtinWallpaper(wallBuiltin);
+            }
+        } catch (Exception ignored) { wallBitmap = null; }
+        return wallBitmap;
+    }
+    Bitmap builtinWallpaper(int idx) {
+        int W = 720, H = 1280;
+        Bitmap bmp = Bitmap.createBitmap(W, H, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        Random rnd = new Random(42);
+        if (idx == 4) { // paper dots
+            c.drawColor(Color.rgb(250,250,250));
+            p.setColor(Color.rgb(215,215,215));
+            for (int x = 30; x < W; x += 46) for (int y = 30; y < H; y += 46) c.drawCircle(x, y, 3, p);
+            p.setColor(Color.rgb(255,45,32)); c.drawCircle(W - 120, 180, 10, p);
+        } else if (idx == 1) { // nothing dots
+            c.drawColor(Color.BLACK);
+            p.setColor(Color.rgb(55,55,55));
+            for (int x = 30; x < W; x += 46) for (int y = 30; y < H; y += 46) c.drawCircle(x, y, 3, p);
+            p.setColor(accent()); c.drawCircle(W - 120, 180, 12, p);
+            p.setColor(Color.WHITE); p.setTextSize(30); p.setTypeface(Typeface.MONOSPACE);
+            c.drawText("MONO", 48, H - 90, p);
+        } else if (idx == 2) { // hacker code
+            c.drawColor(Color.BLACK);
+            p.setTypeface(Typeface.MONOSPACE); p.setTextSize(24);
+            String chars = "01<>/\\{}[]#$%&*+=;:MONO";
+            for (int col = 0; col < 26; col++) {
+                int x = 16 + col * 28;
+                int len = 8 + rnd.nextInt(30);
+                int y0 = rnd.nextInt(H / 2);
+                for (int i = 0; i < len; i++) {
+                    p.setColor(Color.argb(60 + rnd.nextInt(180), 0, 255, 90));
+                    c.drawText(String.valueOf(chars.charAt(rnd.nextInt(chars.length()))), x, y0 + i * 30, p);
+                }
+            }
+        } else if (idx == 3) { // glass glow
+            c.drawColor(Color.rgb(8,10,18));
+            int[][] glows = {{180,300,340,70,120,255},{560,620,380,170,90,255},{300,1050,360,255,80,160}};
+            for (int[] g : glows) {
+                RadialGradient rg = new RadialGradient(g[0], g[1], g[2],
+                        Color.argb(150, g[3], g[4], g[5]), Color.TRANSPARENT, Shader.TileMode.CLAMP);
+                p.setShader(rg); c.drawCircle(g[0], g[1], g[2], p); p.setShader(null);
+            }
+        } else {
+            c.drawColor(Color.BLACK);
+        }
+        return bmp;
+    }
 
     void buildUi() {
-        getWindow().setStatusBarColor(bg()); getWindow().setNavigationBarColor(bg());
+        getWindow().setStatusBarColor(bg());
+        getWindow().setNavigationBarColor(bg());
+        try {
+            WindowInsetsController wic = getWindow().getInsetsController();
+            if (wic != null) {
+                int mask = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS | WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS;
+                wic.setSystemBarsAppearance(theme == 3 && wallMode == 0 ? mask : 0, mask);
+            }
+        } catch (Exception ignored) {}
+
+        FrameLayout frame = new FrameLayout(this);
+        frame.setBackgroundColor(bg());
+        Bitmap wall = currentWallpaper();
+        if (wall != null) {
+            ImageView bgImg = new ImageView(this);
+            bgImg.setImageBitmap(wall);
+            bgImg.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            frame.addView(bgImg, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+            View dimView = new View(this);
+            dimView.setBackgroundColor(Color.argb(wallDim * 255 / 100, 0, 0, 0));
+            frame.addView(dimView, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+
         ScrollView scroll = new ScrollView(this);
-        scroll.setBackgroundColor(bg()); scroll.setFillViewport(true);
+        scroll.setFillViewport(true);
         root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(20), dp(28), dp(20), dp(28));
+        root.setPadding(dp(20), dp(30), dp(20), dp(30));
         scroll.addView(root);
+        frame.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
-        // Top row: brand + theme
         LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand = tv(theme == 1 ? ">_ MONO" : "MONO●", 15, fg(), true);
-        brand.setLetterSpacing(0.25f);
-        top.addView(brand, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
-        themeBtn = chip(THEME_NAMES[theme] + "  ◐", v -> {
-            theme = (theme + 1) % 4;
-            prefs.edit().putInt("theme", theme).apply();
-            buildUi(); render(); tick();
+        TextView brand = tv(theme == 1 ? ">_ MONO" : "MONO", 15, fg(), true);
+        brand.setLetterSpacing(0.3f);
+        top.addView(brand);
+        View dot = new View(this);
+        dot.setBackground(box(accent(), 0, 6));
+        LinearLayout.LayoutParams dpp = new LinearLayout.LayoutParams(dp(9), dp(9));
+        dpp.setMargins(dp(6), 0, 0, 0); dot.setLayoutParams(dpp);
+        top.addView(dot);
+        top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
+        batteryTv = tv(batteryText(), 12, dim(), true);
+        top.addView(batteryTv);
+        TextView themeBtn = chip(THEME_NAMES[theme] + "  ◐", v -> {
+            theme = (theme + 1) % 4; save("theme", theme);
+            rebuild();
             Toast.makeText(this, THEME_NAMES[theme] + " theme", Toast.LENGTH_SHORT).show();
         });
+        LinearLayout.LayoutParams tbp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        tbp.setMargins(dp(10), 0, 0, 0); themeBtn.setLayoutParams(tbp);
         top.addView(themeBtn);
         root.addView(top);
 
-        clock = tv("00:00", theme == 1 ? 52 : 64, fg(), theme != 0);
-        clock.setLetterSpacing(theme == 0 ? 0.05f : 0f);
+        clock = tv("00:00", theme == 1 ? 52 : 68, fg(), theme != 0);
         LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        cp.topMargin = dp(26); clock.setLayoutParams(cp);
+        cp.topMargin = dp(28); clock.setLayoutParams(cp);
+        clock.setVisibility(showClock ? View.VISIBLE : View.GONE);
         root.addView(clock);
 
         LinearLayout dateRow = new LinearLayout(this); dateRow.setGravity(Gravity.CENTER_VERTICAL);
-        View dot = new View(this);
-        dot.setBackground(box(accent(), 0, 6));
+        View dot2 = new View(this);
+        dot2.setBackground(box(accent(), 0, 6));
         LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(dp(8), dp(8));
-        dp2.setMargins(0, 0, dp(8), 0); dot.setLayoutParams(dp2);
-        dateRow.addView(dot);
+        dp2.setMargins(0, 0, dp(8), 0); dot2.setLayoutParams(dp2);
+        dateRow.addView(dot2);
         dateTv = tv("", 12, dim(), true); dateTv.setLetterSpacing(0.2f);
         dateRow.addView(dateTv);
         root.addView(dateRow);
 
-        // Search
         search = new EditText(this);
         search.setHint(theme == 1 ? "> search_apps_" : "Search apps");
         search.setHintTextColor(dim()); search.setTextColor(fg()); search.setTextSize(15);
         search.setTypeface(font(false)); search.setSingleLine(true);
-        search.setPadding(dp(18), dp(14), dp(18), dp(14));
-        search.setBackground(box(theme == 2 ? Color.argb(30,255,255,255) : cardFill(), cardStroke(), theme == 1 ? 4 : 24));
+        search.setPadding(dp(18), dp(15), dp(18), dp(15));
+        search.setBackground(box(cardFill(), cardStroke(), theme == 1 ? 6 : 26));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         sp.topMargin = dp(24); search.setLayoutParams(sp);
+        if (!query.isEmpty()) { search.setText(query); search.setSelection(query.length()); }
         search.addTextChangedListener(new TextWatcher() {
             public void beforeTextChanged(CharSequence s,int a,int b,int c){}
-            public void onTextChanged(CharSequence s,int a,int b,int c){ query = s.toString().trim().toLowerCase(Locale.ENGLISH); render(); }
+            public void onTextChanged(CharSequence s,int a,int b,int c){
+                query = s.toString().trim().toLowerCase(Locale.ENGLISH);
+                handler.removeCallbacks(renderLater);
+                handler.postDelayed(renderLater, 120);
+            }
             public void afterTextChanged(Editable s){}
         });
         root.addView(search);
 
-        // Action chips
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
         LinearLayout actions = new LinearLayout(this);
-        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ap.topMargin = dp(14); actions.setLayoutParams(ap);
+        actions.addView(chip("✦ CUSTOMIZE", v -> customize()));
+        actions.addView(chip("CLEAR ALL", v -> clearAll()));
         actions.addView(chip("SET DEFAULT", v -> setDefault()));
-        actions.addView(chip("BLACK WALL", v -> blackWallpaper()));
         actions.addView(chip("SETTINGS", v -> startActivity(new Intent(Settings.ACTION_SETTINGS))));
-        root.addView(actions);
+        hsv.addView(actions);
+        LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ap.topMargin = dp(14); hsv.setLayoutParams(ap);
+        root.addView(hsv);
 
-        // Pinned
+        folderBox = new LinearLayout(this); folderBox.setOrientation(LinearLayout.VERTICAL);
+        folderBox.addView(sectionTitle("FOLDERS"));
+        folderGrid = new GridLayout(this); folderGrid.setColumnCount(cols);
+        folderBox.addView(folderGrid);
+        root.addView(folderBox);
+
         pinnedBox = new LinearLayout(this); pinnedBox.setOrientation(LinearLayout.VERTICAL);
-        TextView pinTitle = tv(theme == 1 ? "// PINNED" : "PINNED", 11, dim(), true);
-        pinTitle.setLetterSpacing(0.25f);
-        LinearLayout.LayoutParams ptp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ptp.topMargin = dp(26); ptp.bottomMargin = dp(10); pinTitle.setLayoutParams(ptp);
-        pinnedBox.addView(pinTitle);
+        pinnedBox.addView(sectionTitle("PINNED"));
+        HorizontalScrollView pinScroll = new HorizontalScrollView(this);
+        pinScroll.setHorizontalScrollBarEnabled(false);
         pinnedRow = new LinearLayout(this);
-        pinnedBox.addView(pinnedRow);
+        pinScroll.addView(pinnedRow);
+        pinnedBox.addView(pinScroll);
         root.addView(pinnedBox);
 
-        countTv = tv("ALL APPS", 11, dim(), true);
-        countTv.setLetterSpacing(0.25f);
-        LinearLayout.LayoutParams ctp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        ctp.topMargin = dp(26); ctp.bottomMargin = dp(12); countTv.setLayoutParams(ctp);
+        countTv = sectionTitle("ALL APPS");
         root.addView(countTv);
-
-        grid = new GridLayout(this); grid.setColumnCount(4);
+        grid = new GridLayout(this); grid.setColumnCount(cols);
         root.addView(grid);
 
-        TextView foot = tv("Mono Launcher · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v2 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        fp.topMargin = dp(30); foot.setLayoutParams(fp);
+        fp.topMargin = dp(32); foot.setLayoutParams(fp);
         root.addView(foot);
 
-        setContentView(scroll);
+        setContentView(frame);
+        tick();
     }
+    Runnable renderLater = this::render;
+    void rebuild() { buildUi(); render(); }
 
     void loadApps() {
+        if (loadingApps) return;
+        loadingApps = true;
         new Thread(() -> {
             PackageManager pm = getPackageManager();
             Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
@@ -242,34 +430,65 @@ public class MainActivity extends Activity {
                 out.add(a);
             }
             Collections.sort(out, (x, y) -> x.label.compareToIgnoreCase(y.label));
-            runOnUiThread(() -> { apps = out; render(); });
+            runOnUiThread(() -> {
+                loadingApps = false;
+                apps = out;
+                byPkg.clear();
+                for (App a : apps) if (!byPkg.containsKey(a.pkg)) byPkg.put(a.pkg, a);
+                render();
+            });
         }).start();
     }
 
     Set<String> pinned() { return new HashSet<>(prefs.getStringSet("pinned", new HashSet<>())); }
 
-    View appCell(App a, boolean inGrid) {
+    Bitmap iconBitmap(App a) {
+        String key = a.pkg + "|" + iconMode + "|" + accent();
+        Bitmap cached = iconCache.get(key);
+        if (cached != null) return cached;
+        int size = dp(96);
+        Bitmap bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+        Canvas c = new Canvas(bmp);
+        if (a.icon != null) {
+            Drawable d = a.icon.mutate();
+            if (iconMode == 0) {
+                ColorMatrix m = new ColorMatrix(); m.setSaturation(0f);
+                d.setColorFilter(new ColorMatrixColorFilter(m));
+            } else if (iconMode == 2) {
+                d.setColorFilter(new PorterDuffColorFilter(accent(), PorterDuff.Mode.SRC_IN));
+            } else d.setColorFilter(null);
+            d.setBounds(0, 0, size, size);
+            d.draw(c);
+        }
+        iconCache.put(key, bmp);
+        return bmp;
+    }
+    int shapeRadius() { return iconShape == 0 ? 30 : iconShape == 1 ? 18 : 7; }
+
+    View appCell(App a, boolean inGrid, int fixedWidthDp) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL); cell.setGravity(Gravity.CENTER_HORIZONTAL);
         cell.setPadding(dp(4), dp(12), dp(4), dp(12));
-        if (theme == 2 || theme == 1) cell.setBackground(box(cardFill(), cardStroke(), theme == 1 ? 6 : 20));
+        if (theme == 2 || theme == 1) cell.setBackground(ripple(box(cardFill(), cardStroke(), theme == 1 ? 8 : 22)));
+        else cell.setBackground(ripple(null));
         FrameLayout iconBox = new FrameLayout(this);
-        int iconSize = dp(52);
+        int iconSize = dp(54);
         iconBox.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
-        if (theme == 0 || theme == 3) iconBox.setBackground(box(theme == 3 ? Color.rgb(240,240,240) : Color.rgb(22,22,22), cardStroke(), 26));
+        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : Color.argb(90, 30, 30, 30), cardStroke(), shapeRadius()));
         ImageView iv = new ImageView(this);
-        iv.setImageDrawable(a.icon);
-        ColorMatrix m = new ColorMatrix(); m.setSaturation(0f);
-        iv.setColorFilter(new ColorMatrixColorFilter(m));
+        iv.setImageBitmap(iconBitmap(a));
         int pad = dp(9);
         iv.setPadding(pad, pad, pad, pad);
         iconBox.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         cell.addView(iconBox);
-        TextView label = tv(a.label, 11, fg(), false);
-        label.setGravity(Gravity.CENTER); label.setMaxLines(1); label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        lp.topMargin = dp(7); label.setLayoutParams(lp);
-        cell.addView(label);
+        if (showLabels) {
+            TextView label = tv(a.label, 11, fg(), false);
+            label.setGravity(Gravity.CENTER); label.setMaxLines(1);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(7); label.setLayoutParams(lp);
+            cell.addView(label);
+        }
         cell.setOnClickListener(v -> launch(a));
         cell.setOnLongClickListener(v -> { menu(a); return true; });
         if (inGrid) {
@@ -278,27 +497,190 @@ public class MainActivity extends Activity {
             gp.setMargins(dp(4), dp(4), dp(4), dp(4));
             cell.setLayoutParams(gp);
         } else {
-            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(dp(78), ViewGroup.LayoutParams.WRAP_CONTENT);
+            LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(dp(fixedWidthDp), ViewGroup.LayoutParams.WRAP_CONTENT);
             pp.setMargins(0, 0, dp(6), 0); cell.setLayoutParams(pp);
         }
         return cell;
     }
 
+    // ---------- Folders ----------
+    List<Folder> folders() {
+        List<Folder> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(prefs.getString("folders", "[]"));
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                Folder f = new Folder(); f.name = o.optString("name", "Folder");
+                JSONArray ps = o.optJSONArray("pkgs");
+                if (ps != null) for (int j = 0; j < ps.length(); j++) f.pkgs.add(ps.getString(j));
+                out.add(f);
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+    void saveFolders(List<Folder> fs) {
+        try {
+            JSONArray arr = new JSONArray();
+            for (Folder f : fs) {
+                JSONObject o = new JSONObject();
+                o.put("name", f.name);
+                o.put("pkgs", new JSONArray(f.pkgs));
+                arr.put(o);
+            }
+            prefs.edit().putString("folders", arr.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+    View folderCell(Folder f) {
+        LinearLayout cell = new LinearLayout(this);
+        cell.setOrientation(LinearLayout.VERTICAL); cell.setGravity(Gravity.CENTER_HORIZONTAL);
+        cell.setPadding(dp(4), dp(12), dp(4), dp(12));
+        cell.setBackground(ripple(null));
+        FrameLayout boxF = new FrameLayout(this);
+        int s = dp(54);
+        boxF.setLayoutParams(new LinearLayout.LayoutParams(s, s));
+        boxF.setBackground(box(cardFill(), cardStroke(), shapeRadius()));
+        GridLayout mini = new GridLayout(this);
+        mini.setColumnCount(2);
+        mini.setPadding(dp(7), dp(7), dp(7), dp(7));
+        int shown = 0;
+        for (String pkg : f.pkgs) {
+            App a = byPkg.get(pkg);
+            if (a == null || shown >= 4) continue;
+            ImageView iv = new ImageView(this);
+            iv.setImageBitmap(iconBitmap(a));
+            GridLayout.LayoutParams gp = new GridLayout.LayoutParams();
+            gp.width = dp(18); gp.height = dp(18);
+            gp.setMargins(dp(1), dp(1), dp(1), dp(1));
+            iv.setLayoutParams(gp);
+            mini.addView(iv); shown++;
+        }
+        if (shown == 0) {
+            TextView plus = tv("+", 22, dim(), true);
+            plus.setGravity(Gravity.CENTER);
+            boxF.addView(plus, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        } else {
+            boxF.addView(mini, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+        }
+        cell.addView(boxF);
+        if (showLabels) {
+            TextView label = tv(f.name, 11, fg(), true);
+            label.setGravity(Gravity.CENTER); label.setMaxLines(1);
+            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            lp.topMargin = dp(7); label.setLayoutParams(lp);
+            cell.addView(label);
+        }
+        cell.setOnClickListener(v -> openFolder(f));
+        cell.setOnLongClickListener(v -> { folderMenu(f); return true; });
+        GridLayout.LayoutParams gp = new GridLayout.LayoutParams();
+        gp.width = 0; gp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
+        gp.setMargins(dp(4), dp(4), dp(4), dp(4));
+        cell.setLayoutParams(gp);
+        return cell;
+    }
+    void openFolder(Folder f) {
+        List<App> inside = new ArrayList<>();
+        for (String pkg : f.pkgs) { App a = byPkg.get(pkg); if (a != null) inside.add(a); }
+        if (inside.isEmpty()) {
+            Toast.makeText(this, "Folder empty — long-press an app → Add to folder", Toast.LENGTH_LONG).show();
+            return;
+        }
+        ScrollView sv = new ScrollView(this);
+        GridLayout g = new GridLayout(this); g.setColumnCount(4);
+        g.setPadding(dp(12), dp(12), dp(12), dp(12));
+        AlertDialog[] holder = new AlertDialog[1];
+        for (App a : inside) {
+            View cell = appCell(a, false, 78);
+            cell.setOnClickListener(v -> { if (holder[0] != null) holder[0].dismiss(); launch(a); });
+            cell.setOnLongClickListener(v -> {
+                List<Folder> fs = folders();
+                for (Folder ff : fs) if (ff.name.equals(f.name)) ff.pkgs.remove(a.pkg);
+                saveFolders(fs);
+                if (holder[0] != null) holder[0].dismiss();
+                render();
+                Toast.makeText(this, "Removed from " + f.name, Toast.LENGTH_SHORT).show();
+                return true;
+            });
+            g.addView(cell);
+        }
+        sv.addView(g);
+        holder[0] = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(f.name).setView(sv).setNegativeButton("Close", null).show();
+    }
+    void folderMenu(Folder f) {
+        String[] items = {"Rename folder", "Delete folder"};
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle(f.name).setItems(items, (d, w) -> {
+                    if (w == 0) {
+                        EditText et = new EditText(this); et.setText(f.name); et.setSelection(f.name.length());
+                        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                                .setTitle("Rename folder").setView(et)
+                                .setPositiveButton("Save", (d2, w2) -> {
+                                    String name = et.getText().toString().trim();
+                                    if (name.isEmpty()) return;
+                                    List<Folder> fs = folders();
+                                    for (Folder ff : fs) if (ff.name.equals(f.name)) ff.name = name;
+                                    saveFolders(fs); render();
+                                }).setNegativeButton("Cancel", null).show();
+                    } else {
+                        List<Folder> fs = folders();
+                        fs.removeIf(ff -> ff.name.equals(f.name));
+                        saveFolders(fs); render();
+                        Toast.makeText(this, "Folder deleted", Toast.LENGTH_SHORT).show();
+                    }
+                }).show();
+    }
+    void newFolder(String addPkg) {
+        EditText et = new EditText(this); et.setHint("Folder name, e.g. Social");
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("New folder").setView(et)
+                .setPositiveButton("Create", (d, w) -> {
+                    String name = et.getText().toString().trim();
+                    if (name.isEmpty()) name = "Folder";
+                    List<Folder> fs = folders();
+                    Folder f = new Folder(); f.name = name;
+                    if (addPkg != null) f.pkgs.add(addPkg);
+                    fs.add(f); saveFolders(fs); render();
+                    Toast.makeText(this, "Folder created: " + name, Toast.LENGTH_SHORT).show();
+                }).setNegativeButton("Cancel", null).show();
+    }
+    void addToFolder(App a) {
+        List<Folder> fs = folders();
+        List<String> names = new ArrayList<>();
+        for (Folder f : fs) names.add(f.name + "  (" + f.pkgs.size() + ")");
+        names.add("+ New folder");
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Add " + a.label + " to folder")
+                .setItems(names.toArray(new String[0]), (d, w) -> {
+                    if (w == fs.size()) { newFolder(a.pkg); return; }
+                    Folder f = fs.get(w);
+                    if (!f.pkgs.contains(a.pkg)) f.pkgs.add(a.pkg);
+                    saveFolders(fs); render();
+                    Toast.makeText(this, a.label + " → " + f.name, Toast.LENGTH_SHORT).show();
+                }).show();
+    }
+
     void render() {
         if (grid == null) return;
-        grid.removeAllViews(); pinnedRow.removeAllViews();
+        grid.removeAllViews(); pinnedRow.removeAllViews(); folderGrid.removeAllViews();
+        List<Folder> fs = folders();
+        if (query.isEmpty() && !fs.isEmpty()) {
+            folderBox.setVisibility(View.VISIBLE);
+            for (Folder f : fs) folderGrid.addView(folderCell(f));
+        } else folderBox.setVisibility(View.GONE);
         Set<String> pins = pinned();
         int shown = 0, pinShown = 0;
         for (App a : apps) {
-            if (pins.contains(a.pkg) && query.isEmpty() && pinShown < 4) { pinnedRow.addView(appCell(a, false)); pinShown++; }
+            if (pins.contains(a.pkg) && query.isEmpty() && pinShown < 8) { pinnedRow.addView(appCell(a, false, 78)); pinShown++; }
             if (!query.isEmpty() && !a.label.toLowerCase(Locale.ENGLISH).contains(query)) continue;
-            grid.addView(appCell(a, true)); shown++;
+            grid.addView(appCell(a, true, 0)); shown++;
         }
         pinnedBox.setVisibility(pinShown > 0 ? View.VISIBLE : View.GONE);
         countTv.setText((theme == 1 ? "// ALL_APPS " : "ALL APPS  ") + shown);
     }
 
     void launch(App a) {
+        hideKeyboard();
         try {
             Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
             i.setComponent(new ComponentName(a.pkg, a.cls));
@@ -312,19 +694,184 @@ public class MainActivity extends Activity {
 
     void menu(App a) {
         boolean isPinned = pinned().contains(a.pkg);
-        String[] items = {isPinned ? "Unpin" : "Pin to top", "App info", "Uninstall"};
+        String[] items = {isPinned ? "Unpin" : "Pin to top", "Add to folder", "App info", "Uninstall"};
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle(a.label).setItems(items, (d, w) -> {
-                if (w == 0) {
-                    Set<String> p = pinned();
-                    if (isPinned) p.remove(a.pkg); else p.add(a.pkg);
-                    prefs.edit().putStringSet("pinned", p).apply(); render();
-                } else if (w == 1) {
-                    startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.pkg)));
-                } else {
-                    startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + a.pkg)));
-                }
-            }).show();
+                .setTitle(a.label).setItems(items, (d, w) -> {
+                    if (w == 0) {
+                        Set<String> p = pinned();
+                        if (isPinned) p.remove(a.pkg); else p.add(a.pkg);
+                        prefs.edit().putStringSet("pinned", p).apply(); render();
+                    } else if (w == 1) addToFolder(a);
+                    else if (w == 2) startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.pkg)));
+                    else startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + a.pkg)));
+                }).show();
+    }
+
+    // ---------- Customize ----------
+    LinearLayout optRow(LinearLayout parent, String title) {
+        TextView t = tv(title, 11, dim(), true);
+        t.setLetterSpacing(0.2f);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = dp(20); p.bottomMargin = dp(8); t.setLayoutParams(p);
+        parent.addView(t);
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout row = new LinearLayout(this);
+        hsv.addView(row);
+        parent.addView(hsv);
+        return row;
+    }
+    TextView optChip(String s, boolean selected, View.OnClickListener l) {
+        TextView t = tv((selected ? "● " : "") + s, 12, selected ? accent() : fg(), true);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(16), dp(10), dp(16), dp(10));
+        t.setBackground(ripple(box(selected ? Color.argb(40, Color.red(accent()), Color.green(accent()), Color.blue(accent())) : cardFill(),
+                selected ? accent() : cardStroke(), 22)));
+        t.setOnClickListener(l);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.setMargins(0, 0, dp(8), 0); t.setLayoutParams(p);
+        return t;
+    }
+    void customize() {
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(6), dp(20), dp(20));
+        sv.addView(body);
+        AlertDialog[] holder = new AlertDialog[1];
+        Runnable refresh = () -> { rebuild(); if (holder[0] != null) holder[0].dismiss(); customize(); };
+
+        LinearLayout r1 = optRow(body, "THEME");
+        for (int i = 0; i < 4; i++) {
+            final int idx = i;
+            r1.addView(optChip(THEME_NAMES[i], theme == i, v -> { theme = idx; save("theme", theme); refresh.run(); }));
+        }
+        LinearLayout r2 = optRow(body, "ACCENT COLOR");
+        for (int i = 0; i < ACCENTS.length; i++) {
+            final int idx = i;
+            View sw = new View(this);
+            int c = ACCENTS[i] == 0 ? accent() : ACCENTS[i];
+            sw.setBackground(ripple(box(c, accentPref == ACCENTS[i] ? fg() : cardStroke(), 24)));
+            LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(dp(42), dp(42));
+            p.setMargins(0, 0, dp(10), 0); sw.setLayoutParams(p);
+            sw.setOnClickListener(v -> {
+                accentPref = ACCENTS[idx]; save("accent", accentPref);
+                iconCache.clear(); refresh.run();
+                Toast.makeText(this, ACCENT_NAMES[idx] + " accent", Toast.LENGTH_SHORT).show();
+            });
+            r2.addView(sw);
+        }
+        LinearLayout r3 = optRow(body, "WALLPAPER");
+        r3.addView(optChip("🖼 Gallery photo", wallMode == 1, v -> pickWallpaper(holder)));
+        for (int i = 0; i < BUILTIN_WALLS.length; i++) {
+            final int idx = i;
+            r3.addView(optChip(BUILTIN_WALLS[i], wallMode == 2 && wallBuiltin == i, v -> {
+                wallMode = 2; wallBuiltin = idx; wallBitmap = null;
+                save("wallMode", 2); save("wallBuiltin", idx);
+                applySystemWallpaper(builtinWallpaper(idx));
+                refresh.run();
+            }));
+        }
+        r3.addView(optChip("Remove", wallMode == 0, v -> {
+            wallMode = 0; wallBitmap = null; save("wallMode", 0); refresh.run();
+        }));
+        TextView dimTitle = tv("WALLPAPER DARKNESS  " + wallDim + "%", 11, dim(), true);
+        LinearLayout.LayoutParams dtp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dtp.topMargin = dp(16); dimTitle.setLayoutParams(dtp);
+        body.addView(dimTitle);
+        SeekBar seek = new SeekBar(this);
+        seek.setMax(85); seek.setProgress(wallDim);
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int prog, boolean user) {
+                wallDim = prog; dimTitle.setText("WALLPAPER DARKNESS  " + prog + "%");
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) { save("wallDim", wallDim); rebuild(); }
+        });
+        body.addView(seek);
+
+        LinearLayout r4 = optRow(body, "ICON STYLE");
+        String[] iconModes = {"Black & White", "Original color", "Accent tint"};
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            r4.addView(optChip(iconModes[i], iconMode == i, v -> { iconMode = idx; save("iconMode", idx); iconCache.clear(); refresh.run(); }));
+        }
+        LinearLayout r5 = optRow(body, "ICON SHAPE");
+        String[] shapes = {"Circle", "Squircle", "Square"};
+        for (int i = 0; i < 3; i++) {
+            final int idx = i;
+            r5.addView(optChip(shapes[i], iconShape == i, v -> { iconShape = idx; save("iconShape", idx); refresh.run(); }));
+        }
+        LinearLayout r6 = optRow(body, "COLUMNS");
+        for (int c = 3; c <= 5; c++) {
+            final int cc = c;
+            r6.addView(optChip(c + " apps", cols == c, v -> { cols = cc; save("cols", cc); refresh.run(); }));
+        }
+        LinearLayout r7 = optRow(body, "SHOW / HIDE");
+        r7.addView(optChip("App names " + (showLabels ? "ON" : "OFF"), showLabels, v -> { showLabels = !showLabels; saveB("labels", showLabels); refresh.run(); }));
+        r7.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
+        LinearLayout r8 = optRow(body, "FOLDERS & SYSTEM");
+        r8.addView(optChip("+ New folder", false, v -> { if (holder[0] != null) holder[0].dismiss(); newFolder(null); }));
+        r8.addView(optChip("Clear All setup", ClearService.instance != null, v -> { if (holder[0] != null) holder[0].dismiss(); clearAll(); }));
+        r8.addView(optChip("Set default launcher", false, v -> setDefault()));
+
+        holder[0] = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("✦ Customize Mono").setView(sv)
+                .setPositiveButton("Done", null).show();
+    }
+    void pickWallpaper(AlertDialog[] holder) {
+        try {
+            Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+            i.setType("image/*");
+            i.addCategory(Intent.CATEGORY_OPENABLE);
+            i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION);
+            if (holder != null && holder[0] != null) holder[0].dismiss();
+            startActivityForResult(i, 11);
+        } catch (Exception e) {
+            Toast.makeText(this, "Gallery open failed", Toast.LENGTH_SHORT).show();
+        }
+    }
+    @Override protected void onActivityResult(int req, int res, Intent data) {
+        super.onActivityResult(req, res, data);
+        if (req == 11 && res == RESULT_OK && data != null && data.getData() != null) {
+            Uri uri = data.getData();
+            try {
+                getContentResolver().takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION);
+            } catch (Exception ignored) {}
+            wallUri = uri.toString(); wallMode = 1; wallBitmap = null;
+            prefs.edit().putString("wallUri", wallUri).putInt("wallMode", 1).apply();
+            Bitmap bmp = currentWallpaper();
+            if (bmp != null) applySystemWallpaper(bmp);
+            rebuild();
+            Toast.makeText(this, "Custom wallpaper set", Toast.LENGTH_SHORT).show();
+        }
+    }
+    void applySystemWallpaper(Bitmap bmp) {
+        new Thread(() -> {
+            try { WallpaperManager.getInstance(this).setBitmap(bmp); } catch (Exception ignored) {}
+        }).start();
+    }
+
+    // ---------- Clear all ----------
+    void clearAll() {
+        // Kill background processes we are allowed to kill.
+        try {
+            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
+            if (am != null) for (App a : apps) am.killBackgroundProcesses(a.pkg);
+        } catch (Exception ignored) {}
+        if (ClearService.instance != null) {
+            Toast.makeText(this, "Clearing all tabs…", Toast.LENGTH_SHORT).show();
+            ClearService.instance.clearAll();
+            return;
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Clear All setup (one time)")
+                .setMessage("Android launcher-কে সরাসরি সব tab clear করতে দেয় না। একবার Accessibility-তে \"Mono Launcher\" ON করুন — তারপর CLEAR ALL চাপলেই recents খুলে নিজে Clear all চেপে দেবে।")
+                .setPositiveButton("Open Accessibility", (d, w) -> {
+                    try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+                    catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+                })
+                .setNegativeButton("Later", null).show();
     }
 
     void setDefault() {
@@ -338,18 +885,5 @@ public class MainActivity extends Activity {
         } catch (Exception ignored) {}
         try { startActivity(new Intent(Settings.ACTION_HOME_SETTINGS)); }
         catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
-    }
-
-    void blackWallpaper() {
-        new Thread(() -> {
-            try {
-                Bitmap bmp = Bitmap.createBitmap(720, 1280, Bitmap.Config.ARGB_8888);
-                new Canvas(bmp).drawColor(Color.BLACK);
-                WallpaperManager.getInstance(this).setBitmap(bmp);
-                runOnUiThread(() -> Toast.makeText(this, "Black wallpaper set", Toast.LENGTH_SHORT).show());
-            } catch (Exception e) {
-                runOnUiThread(() -> Toast.makeText(this, "Wallpaper failed", Toast.LENGTH_SHORT).show());
-            }
-        }).start();
     }
 }
