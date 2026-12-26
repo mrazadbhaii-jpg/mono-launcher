@@ -811,7 +811,7 @@ public class MainActivity extends Activity {
         g.addView(controlBtn("Torch", v -> toggleTorch()));
         g.addView(controlBtn("Airplane", v -> openSettings(Settings.ACTION_AIRPLANE_MODE_SETTINGS)));
         g.addView(controlBtn("Location", v -> openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));
-        g.addView(controlBtn("Do Not Disturb", v -> openSettings(Settings.ACTION_ZEN_MODE_SETTINGS)));
+        g.addView(controlBtn("Do Not Disturb", v -> openSettings(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
         g.addView(controlBtn("Display", v -> openSettings(Settings.ACTION_DISPLAY_SETTINGS)));
         g.addView(controlBtn("Lock Screen", v -> openSettings(Settings.ACTION_SECURITY_SETTINGS)));
         g.addView(controlBtn("Sound", v -> openSettings(Settings.ACTION_SOUND_SETTINGS)));
