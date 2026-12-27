@@ -25,6 +25,13 @@ public class ClearService extends AccessibilityService {
     boolean overlayShown = false;
     long recentsAt = 0;
     long shadeAt = 0;
+    // v11 single-flight clear: v10 scheduled 4 click attempts + a HOME after
+    // every success, and the shade interceptor fired BACK+shutter during
+    // recents — recents/home/shutter flickered in a loop (phone "shaking").
+    boolean clearing = false;
+    long clearingUntil = 0;
+    long lastVolKeyAt = 0;
+    static final Object CLEAR_TOKEN = new Object();
 
     @Override protected void onServiceConnected() {
         instance = this;
@@ -45,22 +52,38 @@ public class ClearService extends AccessibilityService {
                 boolean enabled = getSharedPreferences("mono", MODE_PRIVATE).getBoolean("overlayEnabled", false);
                 boolean volPanel = getSharedPreferences("mono", MODE_PRIVATE).getBoolean("overlayVolume", true);
                 if (enabled && volPanel && Settings.canDrawOverlays(this)) {
+                    if (OverlayService.instance == null) {
+                        // Fail-safe: if the overlay service is not actually
+                        // running (background FGS start can be refused), do
+                        // NOT consume the key — system volume must still work.
+                        OverlayService.start(this);
+                        return false;
+                    }
                     if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                        if (OverlayService.instance == null) OverlayService.start(this);
+                        long now = System.currentTimeMillis();
+                        if (now - lastVolKeyAt < 110) return true; // debounce repeats
+                        lastVolKeyAt = now;
                         int dir = code == KeyEvent.KEYCODE_VOLUME_UP ? 1
                                 : code == KeyEvent.KEYCODE_VOLUME_DOWN ? -1 : 0;
-                        handler.postDelayed(() -> {
-                            if (OverlayService.instance != null) OverlayService.instance.adjustVolume(dir);
-                        }, OverlayService.instance == null ? 350 : 0);
+                        OverlayService.instance.adjustVolume(dir);
                     }
                     return true; // consume: system volume bar does not show
+                } else if (OverlayService.instance != null) {
+                    OverlayService.instance.hideVolume(); // toggle OFF removes stuck panel now
                 }
             }
         } catch (Exception ignored) {}
         return super.onKeyEvent(event);
     }
     @Override public void onInterrupt() {}
-    @Override public boolean onUnbind(android.content.Intent intent) { hideOverlay(); instance = null; return super.onUnbind(intent); }
+    @Override public boolean onUnbind(android.content.Intent intent) {
+        handler.removeCallbacksAndMessages(CLEAR_TOKEN);
+        clearing = false; hideOverlay(); instance = null; return super.onUnbind(intent);
+    }
+    @Override public void onDestroy() {
+        handler.removeCallbacksAndMessages(CLEAR_TOKEN);
+        clearing = false; hideOverlay(); instance = null; super.onDestroy();
+    }
 
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null) return;
@@ -84,7 +107,9 @@ public class ClearService extends AccessibilityService {
                         && pr.getBoolean("overlayShutter", true)
                         && pr.getBoolean("overlayInterceptShade", true)
                         && Settings.canDrawOverlays(this)
-                        && System.currentTimeMillis() - shadeAt > 1800) {
+                        && !clearing && System.currentTimeMillis() > clearingUntil
+                        && (OverlayService.instance == null || OverlayService.instance.shutterView == null)
+                        && System.currentTimeMillis() - shadeAt > 3000) {
                     shadeAt = System.currentTimeMillis();
                     performGlobalAction(GLOBAL_ACTION_BACK);
                     if (OverlayService.instance == null) OverlayService.start(this);
@@ -138,15 +163,7 @@ public class ClearService extends AccessibilityService {
             overlayBtn.setBackground(bg);
             overlayBtn.setOnClickListener(v -> {
                 hideOverlay();
-                if (!tryClickClear()) {
-                    // retry a few times, recents UI may still be settling
-                    long[] d = {400, 900, 1600};
-                    for (long x : d) handler.postDelayed(() -> {
-                        if (tryClickClear()) handler.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_HOME), 600);
-                    }, x);
-                } else {
-                    handler.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_HOME), 600);
-                }
+                runClearAttempts(0); // single-flight, max 3 attempts, one HOME
             });
             WindowManager.LayoutParams lp = new WindowManager.LayoutParams(
                     WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
@@ -161,35 +178,58 @@ public class ClearService extends AccessibilityService {
         } catch (Exception ignored) { overlayShown = false; }
     }
     void hideOverlay() {
-        try { if (overlayShown && wm != null && overlayBtn != null) wm.removeView(overlayBtn); } catch (Exception ignored) {}
+        try {
+            if (wm != null && overlayBtn != null) {
+                overlayBtn.setVisibility(android.view.View.GONE);
+                try { wm.removeViewImmediate(overlayBtn); } catch (Exception e) { wm.removeView(overlayBtn); }
+            }
+        } catch (Exception ignored) {}
         overlayShown = false; overlayBtn = null;
     }
 
     public void clearAll() {
+        if (clearing) return; // already running: ignore extra taps (loop guard)
+        clearing = true;
+        clearingUntil = System.currentTimeMillis() + 6000;
+        hideOverlay();
         performGlobalAction(GLOBAL_ACTION_RECENTS);
-        long[] delays = {800, 1400, 2200, 3200};
-        for (long d : delays) {
+        handler.postDelayed(() -> runClearAttempts(0), CLEAR_TOKEN, 950);
+    }
+    void runClearAttempts(int attempt) {
+        if (!clearing) { clearing = true; clearingUntil = System.currentTimeMillis() + 6000; }
+        boolean clicked = false;
+        try { clicked = tryClickClear(); } catch (Exception ignored) {}
+        if (clicked || attempt >= 2) {
+            // Exactly one HOME, then stop. No further clicks, no retries.
+            handler.removeCallbacksAndMessages(CLEAR_TOKEN);
+            hideOverlay();
             handler.postDelayed(() -> {
-                if (tryClickClear()) {
-                    hideOverlay();
-                    handler.postDelayed(() -> performGlobalAction(GLOBAL_ACTION_HOME), 700);
-                }
-            }, d);
+                performGlobalAction(GLOBAL_ACTION_HOME);
+                clearing = false;
+                clearingUntil = System.currentTimeMillis() + 2500; // shade intercept stays quiet
+            }, CLEAR_TOKEN, 650);
+        } else {
+            handler.postDelayed(() -> runClearAttempts(attempt + 1), CLEAR_TOKEN, 750);
         }
     }
 
     boolean tryClickClear() {
         AccessibilityNodeInfo root = getRootInActiveWindow();
         if (root == null) return false;
-        String[] texts = {"Clear all", "CLEAR ALL", "Clear All", "Close all", "সব মুছুন", "সব বন্ধ করুন", "Clear"};
+        // Only inside Recents (systemui / launcher), never click a random
+        // "Clear" inside another app (v10 matched generic "Clear" anywhere).
+        CharSequence rootPkg = root.getPackageName();
+        String rp = rootPkg == null ? "" : rootPkg.toString();
+        if (!(rp.contains("systemui") || rp.contains("launcher") || rp.equals(getPackageName()))) return false;
+        String[] texts = {"Clear all", "CLEAR ALL", "Clear All", "Close all", "সব মুছুন", "সব বন্ধ করুন"};
         for (String t : texts) {
             List<AccessibilityNodeInfo> nodes = root.findAccessibilityNodeInfosByText(t);
             if (nodes == null) continue;
             for (AccessibilityNodeInfo n : nodes) {
                 CharSequence txt = n.getText();
-                if (txt == null) continue;
+                if (txt == null || !n.isVisibleToUser()) continue;
                 String s = txt.toString().trim().toLowerCase(Locale.ENGLISH);
-                if (!(s.equals("clear all") || s.equals("close all") || s.equals("clear")
+                if (!(s.equals("clear all") || s.equals("close all")
                         || s.contains("সব মুছুন") || s.contains("সব বন্ধ"))) continue;
                 AccessibilityNodeInfo cur = n;
                 for (int i = 0; i < 4 && cur != null; i++) {

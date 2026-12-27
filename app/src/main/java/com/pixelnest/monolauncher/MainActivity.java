@@ -1283,7 +1283,7 @@ public class MainActivity extends Activity {
             rc.addView(optChip(clockStyles[i], clockStyle == idx, v -> { clockStyle = idx; save("clockStyle", idx); refresh.run(); })); }
         rc.addView(optChip("Seconds " + (clockSeconds ? "ON" : "OFF"), clockSeconds, v -> { clockSeconds = !clockSeconds; saveB("clockSeconds", clockSeconds); refresh.run(); }));
         rc.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
-        TextView note = tv("v10: Play Store launcher-gulo overlay + accessibility permission niye upor theke nama shutter, volume bar ar lock screen bodlay — Mono-o ekhon shei route-ei kore. Niche OVERLAY SHUTTER / VOLUME / LOCK section theke ON korun, 2ta permission ekbar din. System PIN/fingerprint bypass hobe na, swipe up korle asol lock khulbe.", 11, dim(), false);
+        TextView note = tv("v11: Play Store launcher-gulo overlay + accessibility permission niye upor theke nama shutter, volume bar ar lock screen bodlay — Mono-o ekhon shei route-ei kore. Niche OVERLAY SHUTTER / VOLUME / LOCK section theke ON korun, 2ta permission ekbar din. System PIN/fingerprint bypass hobe na, swipe up korle asol lock khulbe.", 11, dim(), false);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         np.topMargin = dp(16); note.setLayoutParams(np); body.addView(note);
 
@@ -1302,7 +1302,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 3; i++) { final int sz = folderSizes[i];
             rf2.addView(optChip(folderSizeNames[i], folderSizePref == sz, v -> { folderSizePref = sz; save("folderSize", sz); refresh.run(); })); }
 
-        LinearLayout ro = optRow(body, "OVERLAY: SHUTTER / VOLUME / LOCK (v10)");
+        LinearLayout ro = optRow(body, "OVERLAY: SHUTTER / VOLUME / LOCK (v11)");
         ro.addView(optChip("Overlay " + (overlayEnabled ? "ON" : "OFF"), overlayEnabled, v -> {
             if (!overlayEnabled && !Settings.canDrawOverlays(this)) {
                 if (holder[0] != null) holder[0].dismiss();
@@ -1318,7 +1318,8 @@ public class MainActivity extends Activity {
             refreshOverlayService(); refresh.run();
         }));
         ro.addView(optChip("Volume panel " + (overlayVolume ? "ON" : "OFF"), overlayVolume, v -> {
-            overlayVolume = !overlayVolume; saveB("overlayVolume", overlayVolume); refresh.run();
+            overlayVolume = !overlayVolume; saveB("overlayVolume", overlayVolume);
+            refreshOverlayService(); refresh.run(); // OFF removes the panel immediately (v11)
         }));
         ro.addView(optChip("Lock screen " + (overlayLock ? "ON" : "OFF"), overlayLock, v -> {
             overlayLock = !overlayLock; saveB("overlayLock", overlayLock);
@@ -1372,15 +1373,10 @@ public class MainActivity extends Activity {
                 .setPositiveButton("Done", null).show();
     }
     void refreshOverlayService() {
-        if (overlayEnabled && Settings.canDrawOverlays(this)) {
-            OverlayService.start(this);
-            handler.postDelayed(() -> {
-                if (OverlayService.instance != null) {
-                    Intent i = new Intent(this, OverlayService.class).setAction("REFRESH");
-                    try { startService(i); } catch (Exception ignored) {}
-                }
-            }, 300);
-        }
+        // Direct call when the service is alive: an intent via startService
+        // from background can be refused and toggles then never applied.
+        if (OverlayService.instance != null) { OverlayService.instance.applyPrefs(); return; }
+        if (overlayEnabled && Settings.canDrawOverlays(this)) OverlayService.start(this);
     }
     void overlaySetup() {
         boolean overlay = Settings.canDrawOverlays(this);
@@ -1487,11 +1483,9 @@ public class MainActivity extends Activity {
 
     // ---------- Clear all ----------
     void clearAll() {
-        // Kill background processes we are allowed to kill.
-        try {
-            ActivityManager am = (ActivityManager) getSystemService(ACTIVITY_SERVICE);
-            if (am != null) for (App a : apps) am.killBackgroundProcesses(a.pkg);
-        } catch (Exception ignored) {}
+        // v11: do NOT killBackgroundProcesses() every app — it restarted
+        // apps/services in a storm and made the phone flicker/vibrate.
+        // Accessibility recents "Clear all" alone is the safe route.
         if (ClearService.instance != null) {
             Toast.makeText(this, "Clearing all tabs…", Toast.LENGTH_SHORT).show();
             ClearService.instance.clearAll();

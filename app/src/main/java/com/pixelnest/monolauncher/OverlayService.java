@@ -60,8 +60,27 @@ public class OverlayService extends Service {
     VolumeBar volBar;
     int volStream = AudioManager.STREAM_MUSIC;
     boolean torchOn = false;
-    BroadcastReceiver screenReceiver, volumeReceiver;
-    Runnable hideVolumeLater, lockTick;
+    BroadcastReceiver screenReceiver;
+    Runnable lockTick;
+    long volumeShownAt = 0;
+    // Single reusable hide runnable: identity never changes, so
+    // removeCallbacks always cancels the pending hide (v10 created a new
+    // method-reference runnable each time and the volume-change broadcast
+    // could re-show the panel after it hid -> panel looked stuck).
+    final Runnable hideVolumeLater = this::hideVolume;
+    final Runnable watchdog = new Runnable() {
+        public void run() {
+            try {
+                if (!pref("overlayEnabled", false)) { hideAllViews(); stopSelf(); return; }
+                if (!pref("overlayVolume", true)) hideVolume();
+                else if (volumeView != null && System.currentTimeMillis() - volumeShownAt > 4000) hideVolume();
+                if (!pref("overlayShutter", true)) { removeView(edgeHandle); edgeHandle = null; hideShutter(); }
+                else if (edgeHandle == null && shutterView == null) refreshEdgeHandle();
+                if (!pref("overlayLock", true)) hideLock();
+            } catch (Exception ignored) {}
+            handler.postDelayed(this, 4000);
+        }
+    };
 
     int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
     boolean pref(String k, boolean def) { return prefs.getBoolean(k, def); }
@@ -101,7 +120,26 @@ public class OverlayService extends Service {
         } catch (Exception ignored) {}
     }
     public static void stop(Context c) {
+        // Remove every overlay view immediately first, then stop the service.
+        // stopService alone can lag if the service is mid-restart, which left
+        // the old volume panel floating after toggle OFF (v10 bug).
+        try { if (instance != null) instance.hideAllViews(); } catch (Exception ignored) {}
         try { c.stopService(new Intent(c, OverlayService.class)); } catch (Exception ignored) {}
+    }
+    void hideAllViews() {
+        handler.removeCallbacks(hideVolumeLater);
+        removeView(edgeHandle); edgeHandle = null;
+        hideShutter(); hideVolume(); hideLock();
+    }
+    // Enforce current toggle prefs right now (called directly, no intent,
+    // so background startService restrictions cannot swallow it).
+    public void applyPrefs() {
+        prefs = getSharedPreferences("mono", MODE_PRIVATE);
+        if (!pref("overlayEnabled", false)) { hideAllViews(); stopSelf(); return; }
+        if (!pref("overlayVolume", true)) hideVolume();
+        if (!pref("overlayLock", true)) hideLock();
+        if (!pref("overlayShutter", true)) { removeView(edgeHandle); edgeHandle = null; hideShutter(); }
+        else refreshEdgeHandle();
     }
 
     @Override public IBinder onBind(Intent i) { return null; }
@@ -114,6 +152,8 @@ public class OverlayService extends Service {
         startForegroundNotification();
         registerReceivers();
         refreshEdgeHandle();
+        handler.removeCallbacks(watchdog);
+        handler.postDelayed(watchdog, 4000);
     }
 
     void startForegroundNotification() {
@@ -157,37 +197,39 @@ public class OverlayService extends Service {
         f.addAction(Intent.ACTION_USER_PRESENT);
         registerReceiver(screenReceiver, f);
 
-        volumeReceiver = new BroadcastReceiver() {
-            @Override public void onReceive(Context c, Intent i) {
-                // System volume changed (e.g. from another app) -> show Mono panel too
-                if (pref("overlayVolume", true) && volumeView == null) showVolumePanel(currentStream());
-            }
-        };
-        try { registerReceiver(volumeReceiver, new IntentFilter("android.media.VOLUME_CHANGED_ACTION")); }
-        catch (Exception ignored) {}
+        // v11: NO volume-change broadcast receiver. It re-showed the panel
+        // after the hide timer fired (delayed broadcasts), so the old panel
+        // appeared stuck on top forever. Only the accessibility volume-key
+        // intercept and explicit Preview show the Mono volume panel now.
     }
 
     @Override public int onStartCommand(Intent intent, int flags, int startId) {
         prefs = getSharedPreferences("mono", MODE_PRIVATE);
         String action = intent == null ? null : intent.getAction();
+        if (!pref("overlayEnabled", false) && !"SHOW_SHUTTER".equals(action)) {
+            hideAllViews(); stopSelf(); return START_NOT_STICKY;
+        }
         if ("SHOW_SHUTTER".equals(action)) showShutter();
         else if ("SHOW_VOLUME".equals(action)) showVolumePanel(currentStream());
-        else if ("REFRESH".equals(action)) { refreshEdgeHandle(); if (!pref("overlayLock", true)) hideLock(); }
-        else refreshEdgeHandle();
+        else if ("REFRESH".equals(action)) applyPrefs();
+        else applyPrefs();
         return START_STICKY;
     }
 
     @Override public void onDestroy() {
-        removeView(edgeHandle); edgeHandle = null;
-        hideShutter(); hideVolume(); hideLock();
+        handler.removeCallbacks(watchdog);
+        handler.removeCallbacks(hideVolumeLater);
+        if (lockTick != null) handler.removeCallbacks(lockTick);
+        hideAllViews();
         try { unregisterReceiver(screenReceiver); } catch (Exception ignored) {}
-        try { unregisterReceiver(volumeReceiver); } catch (Exception ignored) {}
         instance = null;
         super.onDestroy();
     }
 
     void removeView(View v) {
         if (v == null) return;
+        try { v.setVisibility(View.GONE); } catch (Exception ignored) {}
+        try { wm.removeViewImmediate(v); return; } catch (Exception ignored) {}
         try { wm.removeView(v); } catch (Exception ignored) {}
     }
 
@@ -204,23 +246,37 @@ public class OverlayService extends Service {
         handle.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_DOWN) { startY[0] = e.getRawY(); fired[0] = false; return true; }
             if (e.getAction() == MotionEvent.ACTION_MOVE && !fired[0] && startY[0] >= 0
-                    && e.getRawY() - startY[0] > dp(14)) {
+                    && e.getRawY() - startY[0] > dp(10)) {
                 fired[0] = true; showShutter(); return true;
             }
-            return true; // consume: system shade does not open, Mono shutter does
+            if (e.getAction() == MotionEvent.ACTION_UP && !fired[0]) {
+                // Tap fallback: if the system shade captured the swipe start,
+                // tapping the red dot strip still opens the Mono shutter.
+                showShutter(); return true;
+            }
+            return true; // consume
         });
-        // v10: taller top strip so the swipe lands on Mono before the system
-        // shade gets it. Trade-off: status-bar icon taps in this strip are
-        // consumed; Customize -> Top shutter OFF removes it.
+        // v11 root cause of "shutter does not come down": an overlay window
+        // at y=0 sits UNDER the status bar — Android gives status-bar
+        // touches to the system shade, never to the overlay, so the swipe
+        // never reached Mono. Place the strip just BELOW the status bar
+        // (statusBarHeight offset) where overlay touches actually land;
+        // swipe down from there, or tap the red dot, opens the shutter.
+        int statusBarH = dp(24);
+        try {
+            int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+            if (resId > 0) statusBarH = getResources().getDimensionPixelSize(resId);
+        } catch (Exception ignored) {}
         WindowManager.LayoutParams lp = overlayParams(
-                WindowManager.LayoutParams.MATCH_PARENT, dp(52), Gravity.TOP | Gravity.START);
-        lp.x = 0; lp.y = 0;
+                WindowManager.LayoutParams.MATCH_PARENT, dp(30), Gravity.TOP | Gravity.START);
+        lp.x = 0; lp.y = statusBarH;
         try { wm.addView(handle, lp); edgeHandle = handle; } catch (Exception ignored) {}
     }
 
     // ---------- Shutter / control panel overlay ----------
     public void showShutter() {
         if (shutterView != null || !Settings.canDrawOverlays(this)) return;
+        if (!pref("overlayEnabled", false)) return;
         Context c = themed();
         LinearLayout dim = new LinearLayout(c);
         dim.setOrientation(LinearLayout.VERTICAL);
@@ -470,7 +526,9 @@ public class OverlayService extends Service {
     }
     public void showVolumePanel(int stream) {
         if (!Settings.canDrawOverlays(this)) return;
+        if (!pref("overlayEnabled", false) || !pref("overlayVolume", true)) { hideVolume(); return; }
         volStream = stream;
+        volumeShownAt = System.currentTimeMillis();
         if (volumeView != null) { updateVolumePanel(); scheduleHideVolume(); return; }
         Context c = themed();
         LinearLayout card = new LinearLayout(c);
@@ -478,6 +536,10 @@ public class OverlayService extends Service {
         card.setPadding(dp(10), dp(16), dp(10), dp(16));
         card.setBackground(box(Color.rgb(12, 12, 12), Color.rgb(52, 52, 52), 34));
 
+        TextView closeVol = tv(c, "✕", 15, Color.rgb(170, 170, 170), true);
+        closeVol.setGravity(Gravity.CENTER); closeVol.setPadding(dp(16), dp(2), dp(16), dp(2));
+        closeVol.setOnClickListener(v -> hideVolume()); // manual escape if it ever sticks
+        card.addView(closeVol);
         TextView plus = tv(c, "+", 24, Color.WHITE, true);
         plus.setGravity(Gravity.CENTER); plus.setPadding(dp(16), dp(4), dp(16), dp(4));
         plus.setOnClickListener(v -> adjustVolume(1));
@@ -518,11 +580,14 @@ public class OverlayService extends Service {
         if (volBar != null) { volBar.fraction = cur / (float) max; volBar.invalidate(); }
     }
     void scheduleHideVolume() {
-        if (hideVolumeLater != null) handler.removeCallbacks(hideVolumeLater);
-        hideVolumeLater = this::hideVolume;
-        handler.postDelayed(hideVolumeLater, 2600);
+        volumeShownAt = System.currentTimeMillis();
+        handler.removeCallbacks(hideVolumeLater);
+        handler.postDelayed(hideVolumeLater, 2200);
     }
-    void hideVolume() { removeView(volumeView); volumeView = null; volBar = null; volPct = null; }
+    void hideVolume() {
+        handler.removeCallbacks(hideVolumeLater);
+        removeView(volumeView); volumeView = null; volBar = null; volPct = null; volumeShownAt = 0;
+    }
 
     class VolumeBar extends View {
         float fraction = 0f;
