@@ -32,7 +32,8 @@ public class LockActivity extends Activity {
     public static boolean showing = false;
     SharedPreferences prefs;
     Handler handler = new Handler(Looper.getMainLooper());
-    DotClock clock; TextView ampm; View rootView;
+    DotClock clock; TextView ampm; View rootView; LinearLayout notifBox; String lastNotifJson="";
+    SharedPreferences.OnSharedPreferenceChangeListener notifListener;
     boolean preview = false; boolean dismissing = false; boolean swipeDone = false; View frameView; TextView dragLabelView;
     Runnable tick;
 
@@ -74,10 +75,16 @@ public class LockActivity extends Activity {
             }
         }
         if(rootView!=null && !dismissing){ rootView.animate().cancel(); rootView.setTranslationX(0); rootView.setAlpha(1f); rootView.setScaleX(1f); rootView.setScaleY(1f); }
+        if(notifListener==null) notifListener=(sp,k)->{ if("lockNotifs".equals(k)||"lockNotifsOn".equals(k)) handler.post(()->{lastNotifJson="";renderNotifications();}); };
+        try{prefs.registerOnSharedPreferenceChangeListener(notifListener);}catch(Exception ignored){}
+        try{android.service.notification.NotificationListenerService.requestRebind(new android.content.ComponentName(this,LockNotificationListener.class));}catch(Exception ignored){}
+        lastNotifJson=""; renderNotifications();
         startTick();
     }
     @Override protected void onPause(){super.onPause();if(tick!=null)handler.removeCallbacks(tick);} // showing stays true until destroy: system password pauses us, clearing it allowed duplicate/flash
-    @Override protected void onDestroy(){showing=false;if(tick!=null)handler.removeCallbacks(tick);super.onDestroy();}
+    @Override protected void onDestroy(){showing=false;if(tick!=null)handler.removeCallbacks(tick);
+        try{if(notifListener!=null)prefs.unregisterOnSharedPreferenceChangeListener(notifListener);}catch(Exception ignored){}
+        super.onDestroy();}
     @Override public void onBackPressed(){ if(preview)finish(); }
 
     void startTick(){
@@ -86,6 +93,7 @@ public class LockActivity extends Activity {
         handler.post(tick);
     }
     void update(){
+        renderNotifications();
         Date now=new Date();
         if(clock!=null)clock.setTime(new SimpleDateFormat("h:mm",Locale.ENGLISH).format(now));
         if(ampm!=null)ampm.setText(new SimpleDateFormat("a",Locale.ENGLISH).format(now).toUpperCase(Locale.ENGLISH)+"  ●");
@@ -104,35 +112,12 @@ public class LockActivity extends Activity {
         int lv=bi==null?-1:bi.getIntExtra(BatteryManager.EXTRA_LEVEL,-1);int sc=bi==null?100:bi.getIntExtra(BatteryManager.EXTRA_SCALE,100);
         TextView meta=tv(new SimpleDateFormat("EEE dd MMM",Locale.ENGLISH).format(new Date())+(lv>=0?"  ·  BAT "+Math.round(lv*100f/Math.max(1,sc))+"%":""),10,Color.rgb(150,150,150),true);
         meta.setGravity(Gravity.CENTER);meta.setPadding(0,dp(6),0,0);root.addView(meta);}catch(Exception ignored){}
-        // Nothing-style notifications (glass cards)
+        // Nothing-style notifications (glass cards), live-updated
         ScrollView nsv=new ScrollView(this);nsv.setVerticalScrollBarEnabled(false);
-        LinearLayout nbox=new LinearLayout(this);nbox.setOrientation(LinearLayout.VERTICAL);nsv.addView(nbox);
-        boolean any=false;
-        if(prefs.getBoolean("lockNotifsOn",true)){
-            try{
-                JSONArray arr=new JSONArray(prefs.getString("lockNotifs","[]"));
-                for(int i=0;i<arr.length();i++){
-                    JSONObject o=arr.getJSONObject(i);any=true;
-                    LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
-                    card.setPadding(dp(16),dp(12),dp(16),dp(12));
-                    GradientDrawable cg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-                        new int[]{Color.argb(52,255,255,255),Color.argb(18,255,255,255)});
-                    cg.setCornerRadius(dp(22));cg.setStroke(dp(1),Color.argb(70,255,255,255));card.setBackground(cg);
-                    TextView app=tv("● "+o.optString("app"),10,accent(),true);card.addView(app);
-                    String title=o.optString("title");String text=o.optString("text");
-                    if(!title.isEmpty()){TextView tt=tv(title,13,Color.WHITE,true);tt.setMaxLines(1);tt.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(tt);}
-                    if(!text.isEmpty()){TextView tx=tv(text,12,Color.rgb(205,205,205),false);tx.setMaxLines(2);tx.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(tx);}
-                    LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
-                    cp.topMargin=dp(10);card.setLayoutParams(cp);nbox.addView(card);
-                }
-            }catch(Exception ignored){}
-        }
-        if(!any){
-            TextView none=tv("NO NOTIFICATIONS",10,Color.rgb(150,150,150),true);none.setGravity(Gravity.CENTER);
-            none.setPadding(0,dp(18),0,0);nbox.addView(none);
-        }
+        notifBox=new LinearLayout(this);notifBox.setOrientation(LinearLayout.VERTICAL);nsv.addView(notifBox);
         LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1);
         nlp.topMargin=dp(14);nsv.setLayoutParams(nlp);root.addView(nsv);
+        lastNotifJson=""; renderNotifications();
         TextView dragLabel=tv("DRAG DOT TO UNLOCK  →",10,Color.rgb(170,170,170),true);dragLabelView=dragLabel;
         dragLabel.setGravity(Gravity.CENTER);dragLabel.setLetterSpacing(0.3f);root.addView(dragLabel);
         DragDots drag=new DragDots();drag.onUnlock=this::unlockStep;
@@ -176,6 +161,47 @@ public class LockActivity extends Activity {
             return false;
         });
         setContentView(frame);update();
+    }
+    boolean notificationAccessEnabled(){
+        try{
+            String flat=android.provider.Settings.Secure.getString(getContentResolver(),"enabled_notification_listeners");
+            return flat!=null && flat.contains(getPackageName());
+        }catch(Exception e){return false;}
+    }
+    void renderNotifications(){
+        if(notifBox==null||prefs==null)return;
+        String json=prefs.getString("lockNotifs","[]");
+        boolean access=notificationAccessEnabled();
+        String key=access+"|"+prefs.getBoolean("lockNotifsOn",true)+"|"+json;
+        if(key.equals(lastNotifJson))return;
+        lastNotifJson=key;
+        notifBox.removeAllViews();
+        boolean any=false;
+        if(prefs.getBoolean("lockNotifsOn",true)){
+            try{
+                JSONArray arr=new JSONArray(json);
+                for(int i=0;i<Math.min(5,arr.length());i++){
+                    JSONObject o=arr.getJSONObject(i);any=true;
+                    LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
+                    card.setPadding(dp(16),dp(12),dp(16),dp(12));
+                    GradientDrawable cg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                        new int[]{Color.argb(52,255,255,255),Color.argb(18,255,255,255)});
+                    cg.setCornerRadius(dp(22));cg.setStroke(dp(1),Color.argb(120,255,45,32));card.setBackground(cg);
+                    TextView app=tv("● "+o.optString("app"),10,accent(),true);card.addView(app);
+                    String title=o.optString("title");String text=o.optString("text");
+                    if(!title.isEmpty()){TextView tt=tv(title,13,Color.WHITE,true);tt.setMaxLines(1);tt.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(tt);}
+                    if(!text.isEmpty()){TextView tx=tv(text,12,Color.rgb(205,205,205),false);tx.setMaxLines(2);tx.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(tx);}
+                    LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+                    cp.topMargin=dp(10);card.setLayoutParams(cp);notifBox.addView(card);
+                }
+            }catch(Exception ignored){}
+        }
+        if(!any){
+            String msg=!prefs.getBoolean("lockNotifsOn",true)?"NOTIFICATIONS OFF"
+                :(!access?"NOTIFICATION ACCESS OFF · CUSTOMIZE থেকে Mono ON করুন":"NO NOTIFICATIONS");
+            TextView none=tv(msg,10,Color.rgb(170,170,170),true);none.setGravity(Gravity.CENTER);
+            none.setPadding(dp(12),dp(18),dp(12),dp(18));notifBox.addView(none);
+        }
     }
     void unlockStep(){ dismissToSystem(); } // v15: original password directly
     void dismissToSystem(){

@@ -103,6 +103,8 @@ public class MainActivity extends Activity {
     boolean searchOpen = false;
     String appsSignature = ""; String lastRenderKey = ""; long lastLoadAt = 0;
     LinearLayout searchBox;
+    LinearLayout homeNotifBox; String lastHomeNotifJson="";
+    SharedPreferences.OnSharedPreferenceChangeListener notifPrefListener;
     String wallUri = "";
     SharedPreferences prefs;
     LinearLayout root, pinnedBox, folderBox, autoBox;
@@ -155,6 +157,76 @@ public class MainActivity extends Activity {
     }
     RippleDrawable ripple(Drawable bgd) {
         return new RippleDrawable(ColorStateList.valueOf(Color.argb(60, Color.red(accent()), Color.green(accent()), Color.blue(accent()))), bgd, null);
+    }
+
+    boolean notificationAccessEnabled() {
+        try {
+            String flat = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
+            if (flat == null) return false;
+            String me = new ComponentName(this, LockNotificationListener.class).flattenToString();
+            String shortMe = getPackageName() + "/.LockNotificationListener";
+            return flat.contains(me) || flat.contains(shortMe) || flat.contains(getPackageName());
+        } catch (Exception e) { return false; }
+    }
+    void requestNotificationRebind() {
+        if (!notificationAccessEnabled()) return;
+        try { android.service.notification.NotificationListenerService.requestRebind(
+                new ComponentName(this, LockNotificationListener.class)); } catch (Exception ignored) {}
+    }
+    void openNotificationAccess() {
+        try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); }
+        catch (Exception e) { try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (Exception ignored) {} }
+    }
+    void renderHomeNotifications() {
+        if (homeNotifBox == null || prefs == null) return;
+        String json = prefs.getString("lockNotifs", "[]");
+        boolean access = notificationAccessEnabled();
+        String key = access + "|" + prefs.getBoolean("lockNotifsOn", true) + "|" + json;
+        if (key.equals(lastHomeNotifJson)) return;
+        lastHomeNotifJson = key;
+        homeNotifBox.removeAllViews();
+        if (!prefs.getBoolean("lockNotifsOn", true)) { homeNotifBox.setVisibility(View.GONE); return; }
+        homeNotifBox.setVisibility(View.VISIBLE);
+        TextView title = tv("● NOTIFICATIONS", 10, accent(), true);
+        title.setLetterSpacing(0.22f);
+        homeNotifBox.addView(title);
+        if (!access) {
+            TextView off = tv("Notification Access OFF — tap করে Mono ON করুন", 12, fg(), true);
+            off.setPadding(dp(14), dp(12), dp(14), dp(12));
+            off.setBackground(box(cardFill(), Color.argb(190,255,45,32), 18));
+            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            op.topMargin = dp(8); off.setLayoutParams(op);
+            off.setOnClickListener(v -> openNotificationAccess());
+            homeNotifBox.addView(off);
+            return;
+        }
+        boolean any = false;
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < Math.min(3, arr.length()); i++) {
+                JSONObject o = arr.getJSONObject(i); any = true;
+                LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
+                card.setPadding(dp(14), dp(10), dp(14), dp(10));
+                card.setBackground(box(cardFill(), Color.argb(150,255,45,32), 18));
+                TextView app = tv("● " + o.optString("app"), 10, accent(), true); card.addView(app);
+                String t = o.optString("title"), tx = o.optString("text");
+                if (!t.isEmpty()) { TextView tt = tv(t, 13, fg(), true); tt.setMaxLines(1); tt.setEllipsize(android.text.TextUtils.TruncateAt.END); card.addView(tt); }
+                if (!tx.isEmpty()) { TextView tvx = tv(tx, 12, dim(), false); tvx.setMaxLines(2); tvx.setEllipsize(android.text.TextUtils.TruncateAt.END); card.addView(tvx); }
+                String pkg = o.optString("pkg");
+                card.setOnClickListener(v -> {
+                    try { Intent li = getPackageManager().getLaunchIntentForPackage(pkg); if (li != null) startActivity(li); } catch (Exception ignored) {}
+                });
+                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                cp.topMargin = dp(8); card.setLayoutParams(cp); homeNotifBox.addView(card);
+            }
+        } catch (Exception ignored) {}
+        if (!any) {
+            TextView none = tv("NO NOTIFICATIONS", 11, dim(), true);
+            none.setPadding(dp(14), dp(10), dp(14), dp(10));
+            none.setBackground(box(cardFill(), cardStroke(), 18));
+            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            np.topMargin = dp(8); none.setLayoutParams(np); homeNotifBox.addView(none);
+        }
     }
 
     void loadPrefs() {
@@ -280,6 +352,12 @@ public class MainActivity extends Activity {
     @Override protected void onResume() {
         super.onResume();
         loadPrefs();
+        requestNotificationRebind();
+        if (notifPrefListener == null) notifPrefListener = (sp, k) -> {
+            if ("lockNotifs".equals(k) || "lockNotifsOn".equals(k)) handler.post(() -> { lastHomeNotifJson=""; renderHomeNotifications(); });
+        };
+        try { prefs.registerOnSharedPreferenceChangeListener(notifPrefListener); } catch (Exception ignored) {}
+        handler.postDelayed(() -> { lastHomeNotifJson=""; renderHomeNotifications(); }, 600);
         if (overlayEnabled && Settings.canDrawOverlays(this)) OverlayService.start(this);
         if (prefs.getBoolean("pendingOverlaySetup", false)) {
             prefs.edit().putBoolean("pendingOverlaySetup", false).apply();
@@ -289,7 +367,8 @@ public class MainActivity extends Activity {
         tick();
         loadApps();
     }
-    @Override protected void onPause() { super.onPause(); hideKeyboard(); if (search != null) search.clearFocus(); }
+    @Override protected void onPause() { super.onPause(); hideKeyboard(); if (search != null) search.clearFocus();
+        try { if (notifPrefListener != null) prefs.unregisterOnSharedPreferenceChangeListener(notifPrefListener); } catch (Exception ignored) {} }
     @Override public void onBackPressed() {
         if (editMode) { editMode=false; rebuild(); return; }
         if (mode == 1) { mode=0; save("mode",0); rebuild(); return; }
@@ -603,6 +682,12 @@ public class MainActivity extends Activity {
         widget.setOnLongClickListener(v->{ customize(); return true; });
         root.addView(widget);
 
+        homeNotifBox = new LinearLayout(this); homeNotifBox.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout.LayoutParams hnp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        hnp.topMargin = dp(16); homeNotifBox.setLayoutParams(hnp);
+        root.addView(homeNotifBox);
+        lastHomeNotifJson = ""; renderHomeNotifications();
+
         searchBox = new LinearLayout(this); searchBox.setOrientation(LinearLayout.VERTICAL);
         searchBox.setVisibility(showSearch ? View.VISIBLE : View.GONE);
         search = new EditText(this);
@@ -897,7 +982,7 @@ public class MainActivity extends Activity {
         FrameLayout iconBox = new FrameLayout(this);
         int iconSize = dp(iconSizePref);
         iconBox.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
-        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : Color.rgb(8,8,8), Color.rgb(42,42,42), shapeRadius()));
+        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : Color.rgb(8,8,8), Color.argb(215,255,45,32), shapeRadius())); // thin red premium border
         ImageView iv = new ImageView(this);
         iv.setImageBitmap(iconBitmap(a));
         int pad = dp(7);
@@ -1366,10 +1451,12 @@ public class MainActivity extends Activity {
         TextView motoNote = tv("Moto phone হলে Moto app/Actions সরাসরি খুলবে; না থাকলে system settings-এ যাবে।", 11, dim(), false);
         LinearLayout.LayoutParams mnp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         mnp.topMargin=dp(8); motoNote.setLayoutParams(mnp); body.addView(motoNote);
-        LinearLayout rLockN = optRow(body, "LOCK NOTIFICATIONS · NOTHING GLASS");
+        LinearLayout rLockN = optRow(body, "HOME + LOCK NOTIFICATIONS · NOTHING GLASS");
         boolean lnOn = prefs.getBoolean("lockNotifsOn", true);
-        rLockN.addView(optChip(lnOn ? "Lock notifications ON" : "Lock notifications OFF", lnOn, v -> { prefs.edit().putBoolean("lockNotifsOn", !lnOn).apply(); refresh.run(); }));
-        rLockN.addView(optChip("Notification Access · Mono ON করুন", false, v -> { try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); } catch (Exception ignored) {} }));
+        boolean nAccess = notificationAccessEnabled();
+        rLockN.addView(optChip(lnOn ? "Notifications ON" : "Notifications OFF", lnOn, v -> { prefs.edit().putBoolean("lockNotifsOn", !lnOn).apply(); refresh.run(); }));
+        rLockN.addView(optChip(nAccess ? "Access ON ✓" : "Notification Access · Mono ON করুন", nAccess, v -> openNotificationAccess()));
+        rLockN.addView(optChip("Refresh notifications", false, v -> { requestNotificationRebind(); Toast.makeText(this, nAccess ? "Notifications refresh হচ্ছে…" : "আগে Notification Access ON করুন", Toast.LENGTH_SHORT).show(); }));
         rLockN.addView(optChip("Preview lock · swipe →", false, v -> { Intent i = new Intent(this, LockActivity.class); i.putExtra("preview", true); startActivity(i); }));
         LinearLayout r1 = optRow(body, "THEME");
         for (int i = 0; i < 4; i++) {
