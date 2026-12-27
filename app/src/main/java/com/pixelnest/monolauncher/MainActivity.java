@@ -87,6 +87,9 @@ public class MainActivity extends Activity {
     boolean hackerRain, hackerScan, hackerTerm, hackerSeconds;
     int clockStyle; boolean clockSeconds;
     boolean overlayEnabled, overlayShutter, overlayVolume, overlayLock;
+    int mode; boolean editMode=false;
+    boolean redTouch; int redIntensity;
+    DotClockView dotClock; TextView ampmTv;
     int folderSizePref;
     int hackerColor, hackerDensity;
     boolean searchOpen = false;
@@ -120,7 +123,7 @@ public class MainActivity extends Activity {
     }
     Typeface font(boolean bold) {
         if (theme == 1) return Typeface.create(Typeface.MONOSPACE, bold ? Typeface.BOLD : Typeface.NORMAL);
-        return Typeface.create("sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL);
+        return Typeface.create(bold ? "sans-serif-condensed" : "sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL);
     }
     int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
     GradientDrawable box(int fill, int stroke, int radius) {
@@ -180,6 +183,9 @@ public class MainActivity extends Activity {
         overlayVolume = prefs.getBoolean("overlayVolume", true);
         overlayLock = prefs.getBoolean("overlayLock", true);
         folderSizePref = prefs.getInt("folderSize", 46);
+        mode = prefs.getInt("mode", 0);
+        redTouch = prefs.getBoolean("redTouch", true);
+        redIntensity = prefs.getInt("redIntensity", 35); // 0 normal Nothing, 1 command terminal
     }
     void save(String k, int v) { prefs.edit().putInt(k, v).apply(); }
     void saveB(String k, boolean v) { prefs.edit().putBoolean(k, v).apply(); }
@@ -196,12 +202,18 @@ public class MainActivity extends Activity {
         super.onResume();
         loadPrefs();
         if (overlayEnabled && Settings.canDrawOverlays(this)) OverlayService.start(this);
+        if (prefs.getBoolean("pendingOverlaySetup", false)) {
+            prefs.edit().putBoolean("pendingOverlaySetup", false).apply();
+            handler.postDelayed(() -> overlaySetup(), 500);
+        }
         closeSearch(); // v4: keyboard/search never reopens by itself on return
         tick();
         loadApps();
     }
     @Override protected void onPause() { super.onPause(); hideKeyboard(); if (search != null) search.clearFocus(); }
     @Override public void onBackPressed() {
+        if (editMode) { editMode=false; rebuild(); return; }
+        if (mode == 1) { mode=0; save("mode",0); rebuild(); return; }
         if (searchOpen || !query.isEmpty() || (search != null && search.hasFocus())) { closeSearch(); render(); }
         // launcher: back does nothing else (never reopen keyboard)
     }
@@ -239,28 +251,50 @@ public class MainActivity extends Activity {
     void tick() {
         if (tickRunnable != null) handler.removeCallbacks(tickRunnable);
         Runnable r = new Runnable() { public void run() {
-            if (clock != null) {
-                boolean secs = clockSeconds || (theme == 1 && hackerSeconds);
-                clock.setText(new SimpleDateFormat(secs ? "HH:mm:ss" : "HH:mm", Locale.ENGLISH).format(new Date()));
-                if (dateTv != null) dateTv.setText(new SimpleDateFormat("EEE  dd MMM yyyy", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH));
-            }
+            boolean secs = clockSeconds || (theme == 1 && hackerSeconds);
+            String time12 = new SimpleDateFormat(secs ? "h:mm:ss" : "h:mm", Locale.ENGLISH).format(new Date());
+            if (clock != null) clock.setText(time12);
+            if (dotClock != null) dotClock.setTime(time12);
+            if (ampmTv != null) ampmTv.setText(new SimpleDateFormat("a", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH) + "  ●");
+            if (dateTv != null) dateTv.setText(new SimpleDateFormat("EEE  dd MMM yyyy", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH));
             if (batteryTv != null) batteryTv.setText(batteryText());
             handler.postDelayed(this, (clockSeconds || (theme == 1 && hackerSeconds)) ? 1000 : 30000);
         }};
         tickRunnable = r;
         handler.post(r);
     }
-    String batteryText() {
+    int batteryPercent() {
+        // v9 fix: BatteryManager capacity is the real system percent.
+        // (Sticky-intent level/scale was wrong on AZAD's phone: 90% showed 12%.)
+        try {
+            BatteryManager bm = (BatteryManager) getSystemService(BATTERY_SERVICE);
+            if (bm != null) {
+                int cap = bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
+                if (cap >= 0 && cap <= 100) return cap;
+            }
+        } catch (Exception ignored) {}
         try {
             Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            if (i == null) return "";
-            int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-            int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
+            if (i != null) {
+                int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
+                int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, -1);
+                if (level >= 0 && scale > 0) return Math.max(0, Math.min(100, Math.round(level * 100f / scale)));
+            }
+        } catch (Exception ignored) {}
+        return -1;
+    }
+    boolean batteryCharging() {
+        try {
+            Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (i == null) return false;
             int status = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
-            boolean charging = status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL;
-            int pct = scale > 0 ? Math.round(level * 100f / scale) : level;
-            return (charging ? "⚡ " : "") + pct + "%";
-        } catch (Exception e) { return ""; }
+            return status == BatteryManager.BATTERY_STATUS_CHARGING || status == BatteryManager.BATTERY_STATUS_FULL;
+        } catch (Exception e) { return false; }
+    }
+    String batteryText() {
+        int pct = batteryPercent();
+        if (pct < 0) return "";
+        return (batteryCharging() ? "⚡ " : "") + pct + "%";
     }
 
     TextView tv(String s, float size, int color, boolean bold) {
@@ -346,6 +380,7 @@ public class MainActivity extends Activity {
     }
 
     void buildUi() {
+        if (mode == 1) { buildCommandUi(); return; }
         getWindow().setStatusBarColor(bg());
         getWindow().setNavigationBarColor(bg());
         try {
@@ -432,8 +467,17 @@ public class MainActivity extends Activity {
             clock.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.NORMAL));
             clock.setLetterSpacing(0.02f);
         } else clock.setLetterSpacing(-0.02f);
-        clock.setVisibility(showClock ? View.VISIBLE : View.GONE);
+        clock.setVisibility(showClock && clockStyle != 0 ? View.VISIBLE : View.GONE);
+        // v9: REAL dot-matrix clock — every digit drawn as dots, Nothing OS style
+        dotClock = new DotClockView(this);
+        dotClock.setColors(fg(), theme == 3 ? Color.rgb(225,225,225) : Color.rgb(42,42,42), accent());
+        dotClock.setVisibility(showClock && clockStyle == 0 ? View.VISIBLE : View.GONE);
+        LinearLayout.LayoutParams dcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        dcp.topMargin = dp(8); dcp.bottomMargin = dp(6); dotClock.setLayoutParams(dcp);
+        widget.addView(dotClock);
         widget.addView(clock);
+        ampmTv = tv("", 12, accent(), true); ampmTv.setLetterSpacing(0.3f);
+        widget.addView(ampmTv);
         LinearLayout dateRow = new LinearLayout(this); dateRow.setGravity(Gravity.CENTER_VERTICAL);
         View dot2 = new View(this);
         dot2.setBackground(box(accent(), 0, 6));
@@ -486,6 +530,8 @@ public class MainActivity extends Activity {
         hsv.setHorizontalScrollBarEnabled(false);
         LinearLayout actions = new LinearLayout(this);
         actions.addView(chip("✦ CUSTOMIZE", v -> customize()));
+        actions.addView(chip("> COMMAND", v -> { mode=1; save("mode",1); rebuild(); }));
+        actions.addView(chip(editMode ? "✓ DONE EDIT" : "✥ EDIT LAYOUT", v -> { editMode=!editMode; rebuild(); if(editMode) Toast.makeText(this,"Edit: drag item, tap item = size/rotate/bend",Toast.LENGTH_LONG).show(); }));
         if (showControl) actions.addView(chip("◉ CONTROL", v -> controlPanel()));
         actions.addView(chip("CLEAR ALL", v -> clearAll()));
         actions.addView(chip("SET DEFAULT", v -> setDefault()));
@@ -494,6 +540,22 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams ap = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         ap.topMargin = dp(14); hsv.setLayoutParams(ap);
         root.addView(hsv);
+        if (editMode) {
+            TextView eb = tv("EDIT LAYOUT ●  DRAG = MOVE · TAP = SIZE / HEIGHT / ROTATE / BEND", 10, accent(), true);
+            eb.setLetterSpacing(0.15f);
+            LinearLayout.LayoutParams ebp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ebp.topMargin = dp(16); eb.setLayoutParams(ebp); root.addView(eb);
+            HorizontalScrollView eh = new HorizontalScrollView(this); eh.setHorizontalScrollBarEnabled(false);
+            LinearLayout ea = new LinearLayout(this);
+            ea.addView(chip("EDIT PINNED SECTION", v -> transformDialog(pinnedBox, "section:pinned", "Pinned section")));
+            ea.addView(chip("EDIT FOLDERS SECTION", v -> transformDialog(folderBox, "section:folders", "Folders section")));
+            ea.addView(chip("EDIT ALL APPS SECTION", v -> transformDialog(grid, "section:allapps", "All apps section")));
+            ea.addView(chip("RESET LAYOUT", v -> resetLayout()));
+            ea.addView(chip("DONE", v -> { editMode=false; rebuild(); }));
+            eh.addView(ea);
+            LinearLayout.LayoutParams ehp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+            ehp.topMargin = dp(10); eh.setLayoutParams(ehp); root.addView(eh);
+        }
 
         // v7: ONLY pinned apps on top; folders below pinned
         pinnedBox = new LinearLayout(this); pinnedBox.setOrientation(LinearLayout.VERTICAL);
@@ -516,7 +578,10 @@ public class MainActivity extends Activity {
         grid = new GridLayout(this); grid.setColumnCount(cols);
         root.addView(grid);
 
-        TextView foot = tv("Mono Launcher v8 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        applyTransform(pinnedBox, "section:pinned");
+        applyTransform(folderBox, "section:folders");
+        applyTransform(grid, "section:allapps");
+        TextView foot = tv("Mono Launcher v9 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
@@ -569,7 +634,7 @@ public class MainActivity extends Activity {
     Set<String> pinned() { return new HashSet<>(prefs.getStringSet("pinned", new HashSet<>())); }
 
     Bitmap iconBitmap(App a) {
-        String key = a.pkg + "|" + iconMode + "|" + accent();
+        String key = a.pkg + "|" + iconMode + "|" + accent() + "|" + (redTouch?redIntensity:0);
         Bitmap cached = iconCache.get(key);
         if (cached != null) return cached;
         int size = dp(72);
@@ -585,6 +650,13 @@ public class MainActivity extends Activity {
             } else d.setColorFilter(null);
             d.setBounds(0, 0, size, size);
             d.draw(c);
+            if (redTouch && iconMode == 0) {
+                // v9 red touch on black-white icons (hacker vibe), intensity 0-100
+                Paint rp = new Paint();
+                rp.setColor(Color.argb(Math.round(redIntensity * 1.6f), 255, 32, 22));
+                rp.setXfermode(new android.graphics.PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP));
+                c.drawRect(0, 0, size, size, rp);
+            }
         }
         iconCache.put(key, bmp);
         return bmp;
@@ -599,7 +671,7 @@ public class MainActivity extends Activity {
         FrameLayout iconBox = new FrameLayout(this);
         int iconSize = dp(iconSizePref);
         iconBox.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
-        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : (theme == 0 ? Color.rgb(24,24,24) : Color.argb(90, 30, 30, 30)), cardStroke(), shapeRadius()));
+        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : (theme == 0 ? Color.rgb(24,24,24) : Color.argb(90, 30, 30, 30)), redTouch ? Color.argb(90 + redIntensity, 255, 45, 32) : cardStroke(), shapeRadius()));
         ImageView iv = new ImageView(this);
         iv.setImageBitmap(iconBitmap(a));
         int pad = dp(9);
@@ -607,7 +679,8 @@ public class MainActivity extends Activity {
         iconBox.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         cell.addView(iconBox);
         if (showLabels) {
-            TextView label = tv(a.label, 11, fg(), false);
+            TextView label = tv(a.label.toUpperCase(Locale.ENGLISH), 10, fg(), true);
+            label.setLetterSpacing(0.08f);
             label.setGravity(Gravity.CENTER); label.setMaxLines(1);
             label.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -616,6 +689,8 @@ public class MainActivity extends Activity {
         }
         cell.setOnClickListener(v -> launch(a));
         cell.setOnLongClickListener(v -> { menu(a); return true; });
+        applyTransform(cell, "app:" + a.pkg);
+        if (editMode) makeEditable(cell, "app:" + a.pkg, a.label);
         if (inGrid) {
             GridLayout.LayoutParams gp = new GridLayout.LayoutParams();
             gp.width = 0; gp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
@@ -688,7 +763,8 @@ public class MainActivity extends Activity {
         }
         cell.addView(boxF);
         if (showLabels) {
-            TextView label = tv(f.name, 10, fg(), true);
+            TextView label = tv(f.name.toUpperCase(Locale.ENGLISH), 10, fg(), true);
+            label.setLetterSpacing(0.12f);
             label.setGravity(Gravity.CENTER); label.setMaxLines(1);
             label.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -697,6 +773,8 @@ public class MainActivity extends Activity {
         }
         cell.setOnClickListener(v -> openFolder(f));
         cell.setOnLongClickListener(v -> { folderMenu(f); return true; });
+        applyTransform(cell, "folder:" + f.name);
+        if (editMode) makeEditable(cell, "folder:" + f.name, f.name + " folder");
         GridLayout.LayoutParams gp = new GridLayout.LayoutParams();
         gp.width = 0; gp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
         gp.setMargins(dp(4), dp(4), dp(4), dp(4));
@@ -1020,6 +1098,12 @@ public class MainActivity extends Activity {
         sv.addView(body);
         AlertDialog[] holder = new AlertDialog[1];
         Runnable refresh = () -> { rebuild(); if (holder[0] != null) holder[0].dismiss(); customize(); };
+        LinearLayout rMode = optRow(body, "MODE (INSIDE LAUNCHER · NOVA STYLE SETTINGS)");
+        rMode.addView(optChip("Normal · Nothing OS", mode==0, v -> { mode=0; save("mode",0); if(holder[0]!=null)holder[0].dismiss(); rebuild(); }));
+        rMode.addView(optChip("> Command terminal", mode==1, v -> { mode=1; save("mode",1); if(holder[0]!=null)holder[0].dismiss(); rebuild(); }));
+        rMode.addView(optChip("✥ Edit layout", editMode, v -> { mode=0; save("mode",0); editMode=true; if(holder[0]!=null)holder[0].dismiss(); rebuild(); }));
+        rMode.addView(optChip("Reset layout", false, v -> { if(holder[0]!=null)holder[0].dismiss(); resetLayout(); }));
+        rMode.addView(optChip("Overlay setup checklist", Settings.canDrawOverlays(this) && ClearService.instance!=null, v -> { if(holder[0]!=null)holder[0].dismiss(); overlaySetup(); }));
 
         LinearLayout r1 = optRow(body, "THEME");
         for (int i = 0; i < 4; i++) {
@@ -1082,6 +1166,21 @@ public class MainActivity extends Activity {
             final int idx = i;
             r5.addView(optChip(shapes[i], iconShape == i, v -> { iconShape = idx; save("iconShape", idx); refresh.run(); }));
         }
+        LinearLayout rRed = optRow(body, "RED TOUCH ON B&W APPS · HACKER VIBE");
+        rRed.addView(optChip("Red touch " + (redTouch ? "ON" : "OFF"), redTouch, v -> { redTouch=!redTouch; saveB("redTouch",redTouch); iconCache.clear(); refresh.run(); }));
+        int[] redLevels={15,35,60,90}; String[] redNames={"Intensity Low","Intensity Mid","Intensity High","Intensity Max"};
+        for(int i=0;i<4;i++){final int lv=redLevels[i];
+            rRed.addView(optChip(redNames[i], redTouch && redIntensity==lv, v->{redTouch=true;redIntensity=lv;saveB("redTouch",true);save("redIntensity",lv);iconCache.clear();refresh.run();}));}
+        TextView redTitle=tv("RED INTENSITY  "+redIntensity+"%",11,dim(),true);
+        LinearLayout.LayoutParams rtp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        rtp.topMargin=dp(14); redTitle.setLayoutParams(rtp); body.addView(redTitle);
+        SeekBar redSeek=new SeekBar(this); redSeek.setMax(100); redSeek.setProgress(redIntensity);
+        redSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar sb,int prog,boolean user){redIntensity=prog;redTitle.setText("RED INTENSITY  "+prog+"%");}
+            public void onStartTrackingTouch(SeekBar sb){}
+            public void onStopTrackingTouch(SeekBar sb){redTouch=redIntensity>0;saveB("redTouch",redTouch);save("redIntensity",redIntensity);iconCache.clear();rebuild();}
+        });
+        body.addView(redSeek);
         LinearLayout r6 = optRow(body, "COLUMNS");
         for (int c = 3; c <= 5; c++) {
             final int cc = c;
@@ -1131,7 +1230,7 @@ public class MainActivity extends Activity {
             rc.addView(optChip(clockStyles[i], clockStyle == idx, v -> { clockStyle = idx; save("clockStyle", idx); refresh.run(); })); }
         rc.addView(optChip("Seconds " + (clockSeconds ? "ON" : "OFF"), clockSeconds, v -> { clockSeconds = !clockSeconds; saveB("clockSeconds", clockSeconds); refresh.run(); }));
         rc.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
-        TextView note = tv("v8: Play Store launcher-gulo overlay + accessibility permission niye upor theke nama shutter, volume bar ar lock screen bodlay — Mono-o ekhon shei route-ei kore. Niche OVERLAY SHUTTER / VOLUME / LOCK section theke ON korun, 2ta permission ekbar din. System PIN/fingerprint bypass hobe na, swipe up korle asol lock khulbe.", 11, dim(), false);
+        TextView note = tv("v9: Play Store launcher-gulo overlay + accessibility permission niye upor theke nama shutter, volume bar ar lock screen bodlay — Mono-o ekhon shei route-ei kore. Niche OVERLAY SHUTTER / VOLUME / LOCK section theke ON korun, 2ta permission ekbar din. System PIN/fingerprint bypass hobe na, swipe up korle asol lock khulbe.", 11, dim(), false);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         np.topMargin = dp(16); note.setLayoutParams(np); body.addView(note);
 
@@ -1150,7 +1249,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 3; i++) { final int sz = folderSizes[i];
             rf2.addView(optChip(folderSizeNames[i], folderSizePref == sz, v -> { folderSizePref = sz; save("folderSize", sz); refresh.run(); })); }
 
-        LinearLayout ro = optRow(body, "OVERLAY: SHUTTER / VOLUME / LOCK (v8)");
+        LinearLayout ro = optRow(body, "OVERLAY: SHUTTER / VOLUME / LOCK (v9)");
         ro.addView(optChip("Overlay " + (overlayEnabled ? "ON" : "OFF"), overlayEnabled, v -> {
             if (!overlayEnabled && !Settings.canDrawOverlays(this)) {
                 if (holder[0] != null) holder[0].dismiss();
@@ -1229,26 +1328,59 @@ public class MainActivity extends Activity {
     void overlaySetup() {
         boolean overlay = Settings.canDrawOverlays(this);
         boolean access = ClearService.instance != null;
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("Overlay shutter / volume / lock setup")
-            .setMessage("Play Store-er launcher/control-center app-gulo ei 2ta permission niyei upor theke nama shutter, volume bar ar lock screen bodlay. Mono-o tai korbe:\n\n"
-                + "1) Display over other apps: " + (overlay ? "ON ✓" : "OFF — ekbar Allow korun") + "\n"
-                + "2) Accessibility Mono Launcher: " + (access ? "ON ✓" : "OFF — volume button dhorar jonno ON korun") + "\n\n"
-                + "Duto ON hole: jekono app theke upor theke swipe down = Mono Nothing shutter, volume button = Mono volume panel, screen lock = Mono lock screen (swipe up korle asol PIN/fingerprint ashbe).")
-            .setPositiveButton(!overlay ? "Allow overlay" : (!access ? "Open Accessibility" : "Turn ON overlay"), (d, w) -> {
-                try {
-                    if (!overlay) startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName())));
-                    else if (!access) startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));
-                    else {
-                        overlayEnabled = true; saveB("overlayEnabled", true);
-                        OverlayService.start(this);
-                        Toast.makeText(this, "Mono overlay ON — upor theke swipe down korun", Toast.LENGTH_LONG).show();
-                    }
-                } catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
-                // If overlay was just granted, enable on return via onResume check
-                saveB("overlayEnabled", true); overlayEnabled = true;
-            })
-            .setNegativeButton("Later", null).show();
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL);
+        body.setPadding(dp(20), dp(8), dp(20), dp(16));
+        sv.addView(body);
+        AlertDialog[] holder = new AlertDialog[1];
+        TextView intro = tv("System panel/lock Android replace korte dey na — Mono overlay upor theke / lock-e Nothing style-e ashbe. Niche 2ta permission ON kore test korun:", 12, dim(), false);
+        body.addView(intro);
+        LinearLayout r1 = optRow(body, "1 · DISPLAY OVER OTHER APPS  " + (overlay ? "ON ✓" : "OFF ✕"));
+        r1.addView(optChip(overlay ? "✓ Allowed" : "Allow now", overlay, v -> {
+            prefs.edit().putBoolean("pendingOverlaySetup", true).apply();
+            if (holder[0] != null) holder[0].dismiss();
+            try { startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))); }
+            catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+        }));
+        LinearLayout r2 = optRow(body, "2 · ACCESSIBILITY · MONO LAUNCHER  " + (access ? "ON ✓" : "OFF ✕"));
+        r2.addView(optChip(access ? "✓ ON" : "Open Accessibility", access, v -> {
+            prefs.edit().putBoolean("pendingOverlaySetup", true).apply();
+            if (holder[0] != null) holder[0].dismiss();
+            try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+            catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+        }));
+        LinearLayout r3 = optRow(body, "3 · TURN ON + TEST");
+        r3.addView(optChip("Overlay " + (overlayEnabled ? "ON" : "OFF"), overlayEnabled, v -> {
+            if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "Age step 1 Allow korun", Toast.LENGTH_LONG).show(); return; }
+            overlayEnabled = !overlayEnabled; saveB("overlayEnabled", overlayEnabled);
+            if (overlayEnabled) OverlayService.start(this); else OverlayService.stop(this);
+            if (holder[0] != null) holder[0].dismiss(); overlaySetup();
+        }));
+        r3.addView(optChip("Test shutter", false, v -> {
+            if (!Settings.canDrawOverlays(this)) { Toast.makeText(this,"Step 1 age",Toast.LENGTH_SHORT).show(); return; }
+            saveB("overlayEnabled", true); overlayEnabled = true; OverlayService.start(this);
+            if (holder[0] != null) holder[0].dismiss();
+            handler.postDelayed(() -> { if (OverlayService.instance != null) OverlayService.instance.showShutter(); }, 450);
+        }));
+        r3.addView(optChip("Test lock", false, v -> {
+            if (!Settings.canDrawOverlays(this)) { Toast.makeText(this,"Step 1 age",Toast.LENGTH_SHORT).show(); return; }
+            saveB("overlayEnabled", true); overlayEnabled = true; OverlayService.start(this);
+            if (holder[0] != null) holder[0].dismiss();
+            handler.postDelayed(() -> { if (OverlayService.instance != null) OverlayService.instance.showLock(); }, 450);
+        }));
+        r3.addView(optChip("Test volume", false, v -> {
+            if (!Settings.canDrawOverlays(this)) { Toast.makeText(this,"Step 1 age",Toast.LENGTH_SHORT).show(); return; }
+            saveB("overlayEnabled", true); overlayEnabled = true; OverlayService.start(this);
+            if (holder[0] != null) holder[0].dismiss();
+            handler.postDelayed(() -> { if (OverlayService.instance != null) OverlayService.instance.showVolumePanel(AudioManager.STREAM_MUSIC); }, 450);
+        }));
+        TextView note2 = tv("Setup shesh hole: jekono app theke ekdom upor theke swipe down = Mono shutter · volume button = Mono volume · screen lock/on = Mono lock (swipe up = asol PIN/fingerprint).", 11, dim(), false);
+        LinearLayout.LayoutParams n2p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        n2p.topMargin = dp(16); note2.setLayoutParams(n2p); body.addView(note2);
+        holder[0] = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                .setTitle("Overlay setup checklist").setView(sv)
+                .setPositiveButton("Done", null).show();
     }
     void pickWallpaper(AlertDialog[] holder) {
         try {
@@ -1324,6 +1456,291 @@ public class MainActivity extends Activity {
             })
             .setNegativeButton("Later", null).show();
     }
+
+    // ---------- v9 free-form layout editor ----------
+    JSONObject transforms() {
+        try { return new JSONObject(prefs.getString("transforms", "{}")); } catch (Exception e) { return new JSONObject(); }
+    }
+    float[] transformOf(String key) {
+        float[] d = {0,0,1,1,0,0};
+        try {
+            JSONArray a = transforms().optJSONArray(key);
+            if (a != null) for (int i=0;i<Math.min(6,a.length());i++) d[i]=(float)a.optDouble(i,d[i]);
+        } catch (Exception ignored) {}
+        return d;
+    }
+    void saveTransform(String key, float[] t) {
+        try {
+            JSONObject o = transforms(); JSONArray a = new JSONArray();
+            for (float v : t) a.put((double)v);
+            o.put(key, a);
+            prefs.edit().putString("transforms", o.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+    void applyTransform(View v, String key) {
+        if (v == null) return;
+        float[] t = transformOf(key);
+        v.setTranslationX(dp(Math.round(t[0]))); v.setTranslationY(dp(Math.round(t[1])));
+        v.setScaleX(t[2]); v.setScaleY(t[2]*t[3]);
+        v.setRotation(t[4]); v.setRotationY(t[5]); v.setCameraDistance(dp(900));
+    }
+    void resetLayout() {
+        prefs.edit().remove("transforms").apply();
+        Toast.makeText(this, "Layout reset", Toast.LENGTH_SHORT).show();
+        rebuild();
+    }
+    void makeEditable(View v, String key, String label) {
+        v.setBackground(box(Color.argb(28,255,45,32), accent(), 16));
+        final float[] down = new float[4]; final boolean[] moved = {false};
+        v.setOnTouchListener((view, e) -> {
+            if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) {
+                down[0]=e.getRawX(); down[1]=e.getRawY();
+                float[] t=transformOf(key); down[2]=t[0]; down[3]=t[1]; moved[0]=false;
+                view.getParent().requestDisallowInterceptTouchEvent(true);
+                return true;
+            } else if (e.getAction() == android.view.MotionEvent.ACTION_MOVE) {
+                float dx=(e.getRawX()-down[0])/getResources().getDisplayMetrics().density;
+                float dy=(e.getRawY()-down[1])/getResources().getDisplayMetrics().density;
+                if (Math.abs(dx)+Math.abs(dy) > 6) moved[0]=true;
+                if (moved[0]) {
+                    float[] t=transformOf(key); t[0]=down[2]+dx; t[1]=down[3]+dy;
+                    saveTransform(key,t); applyTransform(view,key);
+                }
+                return true;
+            } else if (e.getAction() == android.view.MotionEvent.ACTION_UP) {
+                view.getParent().requestDisallowInterceptTouchEvent(false);
+                if (!moved[0]) transformDialog(view, key, label);
+                return true;
+            }
+            return true;
+        });
+    }
+    void transformDialog(View target, String key, String label) {
+        if (target == null) { Toast.makeText(this,"Item not on screen",Toast.LENGTH_SHORT).show(); return; }
+        ScrollView sv = new ScrollView(this);
+        LinearLayout body = new LinearLayout(this);
+        body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(20),dp(8),dp(20),dp(16));
+        sv.addView(body);
+        String[] names = {"SIZE (choto/boro)", "HEIGHT (lomba)", "ROTATE (ghorao)", "BEND (baka)", "MOVE X (left/right)", "MOVE Y (up/down)"};
+        int[] mins = {60,60,-30,-40,-140,-140};
+        int[] maxs = {170,190,30,40,140,140};
+        for (int i=0;i<names.length;i++) {
+            final int idx=i;
+            float[] t0=transformOf(key);
+            int cur = idx==0?Math.round(t0[2]*100):idx==1?Math.round(t0[3]*100):Math.round(t0[idx==2?4:idx==3?5:idx==4?0:1]);
+            TextView title = tv(names[i]+"  "+cur, 11, dim(), true); title.setLetterSpacing(0.15f);
+            LinearLayout.LayoutParams tp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+            tp.topMargin=dp(14); title.setLayoutParams(tp); body.addView(title);
+            SeekBar sb=new SeekBar(this); sb.setMax(maxs[i]-mins[i]); sb.setProgress(cur-mins[i]);
+            sb.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+                public void onProgressChanged(SeekBar s,int prog,boolean user){
+                    int val=prog+mins[idx]; title.setText(names[idx]+"  "+val);
+                    float[] t=transformOf(key);
+                    if(idx==0)t[2]=val/100f; else if(idx==1)t[3]=val/100f; else if(idx==2)t[4]=val;
+                    else if(idx==3)t[5]=val; else if(idx==4)t[0]=val; else t[1]=val;
+                    saveTransform(key,t); applyTransform(target,key);
+                }
+                public void onStartTrackingTouch(SeekBar s){}
+                public void onStopTrackingTouch(SeekBar s){}
+            });
+            body.addView(sb);
+        }
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Edit · " + label).setView(sv)
+            .setPositiveButton("Save", null)
+            .setNeutralButton("Reset item", (d,w)->{ saveTransform(key,new float[]{0,0,1,1,0,0}); applyTransform(target,key); })
+            .show();
+    }
+
+    // ---------- v9 Command Mode (terminal) ----------
+    TextView cmdOut; EditText cmdIn; ScrollView cmdScroll; int cmdHistPos=-1;
+    void buildCommandUi() {
+        getWindow().setStatusBarColor(Color.BLACK); getWindow().setNavigationBarColor(Color.BLACK);
+        LinearLayout frame=new LinearLayout(this); frame.setOrientation(LinearLayout.VERTICAL);
+        frame.setBackgroundColor(Color.BLACK); frame.setPadding(dp(18),dp(28),dp(18),dp(16));
+        LinearLayout top=new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView brand=tv("> MONO COMMAND",15,Color.rgb(0,255,90),true); brand.setTypeface(Typeface.MONOSPACE); brand.setLetterSpacing(0.15f);
+        top.addView(brand); top.addView(new View(this),new LinearLayout.LayoutParams(0,1,1));
+        TextView batt=tv(batteryText(),12,Color.rgb(160,160,160),true); batt.setTypeface(Typeface.MONOSPACE); top.addView(batt);
+        TextView normal=tv("NORMAL ●",11,Color.WHITE,true); normal.setPadding(dp(14),dp(9),dp(14),dp(9));
+        normal.setBackground(box(Color.rgb(20,20,20),Color.rgb(50,50,50),20));
+        LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        nlp.leftMargin=dp(10); normal.setLayoutParams(nlp);
+        normal.setOnClickListener(v->{mode=0;save("mode",0);rebuild();});
+        top.addView(normal); frame.addView(top);
+        TextView time=tv(new SimpleDateFormat("h:mm a",Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH)+"  ·  TYPE /help",11,Color.rgb(140,140,140),true);
+        time.setTypeface(Typeface.MONOSPACE); time.setLetterSpacing(0.2f);
+        LinearLayout.LayoutParams tip=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        tip.topMargin=dp(8); time.setLayoutParams(tip); frame.addView(time);
+        cmdScroll=new ScrollView(this);
+        cmdOut=tv("",13,Color.rgb(220,220,220),false); cmdOut.setTypeface(Typeface.MONOSPACE); cmdOut.setLineSpacing(dp(4),1f);
+        cmdOut.setPadding(dp(14),dp(14),dp(14),dp(14));
+        cmdOut.setBackground(box(Color.rgb(10,10,10),Color.rgb(38,38,38),18));
+        cmdScroll.addView(cmdOut);
+        LinearLayout.LayoutParams csp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1);
+        csp.topMargin=dp(16); cmdScroll.setLayoutParams(csp); frame.addView(cmdScroll);
+        HorizontalScrollView hsv=new HorizontalScrollView(this); hsv.setHorizontalScrollBarEnabled(false);
+        LinearLayout quick=new LinearLayout(this);
+        String[] qs={"/help","/apps","/folder social","/theme hacker","/edit","/customize","/clear"};
+        for(String q:qs){ TextView c=chip(q,v->runCommand(q)); quick.addView(c); }
+        hsv.addView(quick);
+        LinearLayout.LayoutParams qlp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        qlp.topMargin=dp(12); hsv.setLayoutParams(qlp); frame.addView(hsv);
+        LinearLayout row=new LinearLayout(this); row.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout.LayoutParams rlp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        rlp.topMargin=dp(10); row.setLayoutParams(rlp);
+        cmdIn=new EditText(this); cmdIn.setHint("/open whatsapp"); cmdIn.setHintTextColor(Color.rgb(110,110,110));
+        cmdIn.setTextColor(Color.rgb(0,255,90)); cmdIn.setTypeface(Typeface.MONOSPACE); cmdIn.setSingleLine(true);
+        cmdIn.setPadding(dp(16),dp(14),dp(16),dp(14)); cmdIn.setBackground(box(Color.rgb(14,14,14),Color.rgb(45,45,45),22));
+        cmdIn.setOnEditorActionListener((v,a,e)->{runCommand(cmdIn.getText().toString());return true;});
+        row.addView(cmdIn,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+        TextView up=tv("↑",16,Color.WHITE,true); up.setGravity(Gravity.CENTER); up.setPadding(dp(14),dp(12),dp(14),dp(12));
+        up.setBackground(box(Color.rgb(20,20,20),Color.rgb(50,50,50),20));
+        LinearLayout.LayoutParams upl=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        upl.leftMargin=dp(8); up.setLayoutParams(upl);
+        up.setOnClickListener(v->{
+            String[] h=prefs.getString("cmdHistory","").split("\n");
+            if(h.length==0||h[0].isEmpty())return;
+            cmdHistPos=cmdHistPos<0?h.length-1:Math.max(0,cmdHistPos-1);
+            cmdIn.setText(h[cmdHistPos]); cmdIn.setSelection(cmdIn.getText().length());
+        });
+        row.addView(up);
+        TextView run=tv("RUN",12,Color.BLACK,true); run.setGravity(Gravity.CENTER); run.setPadding(dp(18),dp(14),dp(18),dp(14));
+        run.setBackground(box(Color.rgb(0,255,90),0,20));
+        LinearLayout.LayoutParams runp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        runp.leftMargin=dp(8); run.setLayoutParams(runp);
+        run.setOnClickListener(v->runCommand(cmdIn.getText().toString()));
+        row.addView(run); frame.addView(row);
+        setContentView(frame);
+        cmdPrint("MONO COMMAND v9\nType /help — e.g. /open whatsapp · /apps · /folder games\n");
+        tick();
+    }
+    void cmdPrint(String s){
+        if(cmdOut==null)return;
+        cmdOut.setText(cmdOut.getText()+s+"\n");
+        if(cmdScroll!=null)cmdScroll.post(()->cmdScroll.fullScroll(View.FOCUS_DOWN));
+    }
+    App findApp(String q){
+        q=q.trim().toLowerCase(Locale.ENGLISH); if(q.isEmpty())return null;
+        for(App a:apps)if(a.label.toLowerCase(Locale.ENGLISH).equals(q))return a;
+        for(App a:apps)if(a.label.toLowerCase(Locale.ENGLISH).contains(q)||a.pkg.toLowerCase(Locale.ENGLISH).contains(q))return a;
+        return null;
+    }
+    void runCommand(String raw){
+        String cmd=raw==null?"":raw.trim(); if(cmd.isEmpty())return;
+        String hist=prefs.getString("cmdHistory","");
+        prefs.edit().putString("cmdHistory",(hist.isEmpty()?cmd:hist+"\n"+cmd)).apply();
+        cmdHistPos=-1;
+        if(cmdIn!=null)cmdIn.setText("");
+        cmdPrint("azad@mono:~$ "+cmd);
+        String c=cmd.startsWith("/")?cmd.substring(1):cmd;
+        String[] parts=c.split("\\s+",2);
+        String op=parts[0].toLowerCase(Locale.ENGLISH);
+        String arg=parts.length>1?parts[1].trim():"";
+        switch(op){
+            case "help":
+                cmdPrint("/apps  /open <app>  /search <text>\n/folder social|chat|media|games\n/pin <app>  /unpin <app>\n/theme nothing|hacker|glass|paper\n/mode normal  /edit  /customize\n/shutter  /lock  /volume  /clearall\n/red on|off|0-100  /time  /battery  /clear");
+                break;
+            case "apps": {
+                StringBuilder sb=new StringBuilder();
+                for(App a:apps)sb.append("• ").append(a.label).append("\n");
+                cmdPrint(apps.size()+" apps:\n"+sb.toString().trim());
+                break; }
+            case "open": { App a=findApp(arg); if(a==null)cmdPrint("not found: "+arg); else {cmdPrint("opening "+a.label+"…"); launch(a);} break; }
+            case "search": { mode=0;save("mode",0);rebuild(); handler.postDelayed(()->{ if(search!=null){search.setText(arg);search.requestFocus();} },250); break; }
+            case "folder": {
+                String name=arg.isEmpty()?"Social":arg.substring(0,1).toUpperCase(Locale.ENGLISH)+arg.substring(1).toLowerCase(Locale.ENGLISH);
+                Folder f=new Folder(); f.name=name;
+                for(App a:apps)if(categoryOf(a).equals(name))f.pkgs.add(a.pkg);
+                if(f.pkgs.isEmpty())cmdPrint("folder empty/not found: "+name+" (social/chat/media/games)");
+                else openFolder(f);
+                break; }
+            case "pin": case "unpin": {
+                App a=findApp(arg); if(a==null){cmdPrint("not found: "+arg);break;}
+                Set<String> p=pinned();
+                if(op.equals("pin"))p.add(a.pkg); else p.remove(a.pkg);
+                prefs.edit().putStringSet("pinned",p).apply();
+                cmdPrint((op.equals("pin")?"pinned ":"unpinned ")+a.label);
+                break; }
+            case "theme": {
+                String[] tn={"nothing","hacker","glass","paper"}; int idx=-1;
+                for(int i=0;i<4;i++)if(tn[i].equals(arg.toLowerCase(Locale.ENGLISH)))idx=i;
+                if(idx<0)cmdPrint("theme: nothing|hacker|glass|paper");
+                else{theme=idx;save("theme",theme);cmdPrint("theme = "+THEME_NAMES[idx]);rebuild();}
+                break; }
+            case "mode": mode=0;save("mode",0);rebuild(); break;
+            case "normal": mode=0;save("mode",0);rebuild(); break;
+            case "edit": mode=0;save("mode",0);editMode=true;rebuild(); break;
+            case "customize": customize(); break;
+            case "clear": if(cmdOut!=null)cmdOut.setText(""); break;
+            case "clearall": clearAll(); break;
+            case "red": {
+                if(arg.equalsIgnoreCase("off")){redTouch=false;saveB("redTouch",false);}
+                else if(arg.equalsIgnoreCase("on")||arg.isEmpty()){redTouch=true;saveB("redTouch",true);}
+                else{try{redIntensity=Math.max(0,Math.min(100,Integer.parseInt(arg)));redTouch=redIntensity>0;save("redIntensity",redIntensity);saveB("redTouch",redTouch);}catch(Exception e){cmdPrint("/red on|off|0-100");break;}}
+                iconCache.clear(); cmdPrint("red touch "+(redTouch?"ON":"OFF")+" · intensity "+redIntensity+"%");
+                break; }
+            case "time": cmdPrint(new SimpleDateFormat("h:mm a · EEE dd MMM yyyy",Locale.ENGLISH).format(new Date())); break;
+            case "battery": cmdPrint("Battery "+batteryText()); break;
+            case "shutter": case "lock": case "volume": {
+                if(!Settings.canDrawOverlays(this)){cmdPrint("overlay permission OFF — /customize → Overlay setup checklist");break;}
+                saveB("overlayEnabled",true);overlayEnabled=true;OverlayService.start(this);
+                handler.postDelayed(()->{ if(OverlayService.instance!=null){
+                    if(op.equals("shutter"))OverlayService.instance.showShutter();
+                    else if(op.equals("lock"))OverlayService.instance.showLock();
+                    else OverlayService.instance.showVolumePanel(AudioManager.STREAM_MUSIC);
+                }},450);
+                break; }
+            default: cmdPrint("unknown command — /help");
+        }
+    }
+
+    // ---------- v9 real dot-matrix clock ----------
+    class DotClockView extends View {
+        String text="12:00"; int on=Color.WHITE, off=Color.rgb(42,42,42), acc=Color.rgb(255,45,32);
+        Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        DotClockView(Context c){super(c);}
+        void setColors(int on,int off,int acc){this.on=on;this.off=off;this.acc=acc;invalidate();}
+        void setTime(String t){ if(!t.equals(text)){text=t;requestLayout();invalidate();} }
+        String[] pattern(char ch){
+            switch(ch){
+                case '0': return new String[]{"01110","10001","10011","10101","11001","10001","01110"};
+                case '1': return new String[]{"00100","01100","00100","00100","00100","00100","01110"};
+                case '2': return new String[]{"01110","10001","00001","00010","00100","01000","11111"};
+                case '3': return new String[]{"01110","10001","00001","00110","00001","10001","01110"};
+                case '4': return new String[]{"00010","00110","01010","10010","11111","00010","00010"};
+                case '5': return new String[]{"11111","10000","11110","00001","00001","10001","01110"};
+                case '6': return new String[]{"00110","01000","10000","11110","10001","10001","01110"};
+                case '7': return new String[]{"11111","00001","00010","00100","01000","01000","01000"};
+                case '8': return new String[]{"01110","10001","10001","01110","10001","10001","01110"};
+                case '9': return new String[]{"01110","10001","10001","01111","00001","00010","01100"};
+                case ':': return new String[]{"00000","00100","00100","00000","00100","00100","00000"};
+                default: return new String[]{"00000","00000","00000","00000","00000","00000","00000"};
+            }
+        }
+        protected void onMeasure(int wSpec,int hSpec){
+            int w=MeasureSpec.getSize(wSpec);
+            int cols=text.length()*6-1;
+            float spacing=w/Math.max(1,cols);
+            int h=Math.round(spacing*7);
+            setMeasuredDimension(w,h);
+        }
+        protected void onDraw(Canvas c){
+            int cols=text.length()*6-1;
+            float spacing=getWidth()/Math.max(1f,cols);
+            float rOn=spacing*0.34f, rOff=spacing*0.16f;
+            for(int i=0;i<text.length();i++){
+                String[] pat=pattern(text.charAt(i));
+                for(int row=0;row<7;row++)for(int col=0;col<5;col++){
+                    float x=(i*6+col)*spacing+spacing/2f, y=row*spacing+spacing/2f;
+                    boolean lit=pat[row].charAt(col)=='1';
+                    p.setColor(lit?(text.charAt(i)==':'?acc:on):off);
+                    c.drawCircle(x,y,lit?rOn:rOff,p);
+                }
+            }
+        }
+    }
+
     class RainView extends View {
         Paint rp = new Paint(Paint.ANTI_ALIAS_FLAG);
         java.util.Random rnd = new java.util.Random(7);

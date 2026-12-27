@@ -55,7 +55,8 @@ public class OverlayService extends Service {
     SharedPreferences prefs;
     Handler handler = new Handler(Looper.getMainLooper());
     View edgeHandle, shutterView, volumeView, lockView;
-    TextView lockClock, lockDate, lockBattery, volPct;
+    TextView lockDate, lockBattery, volPct, lockAmpm;
+    DotClockView lockClock;
     VolumeBar volBar;
     int volStream = AudioManager.STREAM_MUSIC;
     boolean torchOn = false;
@@ -143,6 +144,8 @@ public class OverlayService extends Service {
                 String a = i.getAction();
                 if (Intent.ACTION_SCREEN_ON.equals(a) || Intent.ACTION_SCREEN_OFF.equals(a)) {
                     handler.postDelayed(() -> maybeShowLock(), 250);
+                    handler.postDelayed(() -> maybeShowLock(), 900);
+                    handler.postDelayed(() -> maybeShowLock(), 1800);
                 } else if (Intent.ACTION_USER_PRESENT.equals(a)) {
                     hideLock();
                 }
@@ -193,20 +196,21 @@ public class OverlayService extends Service {
         removeView(edgeHandle); edgeHandle = null;
         if (!pref("overlayEnabled", false) || !pref("overlayShutter", true)) return;
         if (!Settings.canDrawOverlays(this)) return;
-        View handle = new View(themed());
+        TextView handle = tv(themed(), "●", 7, Color.argb(160,255,45,32), true);
+        handle.setGravity(Gravity.CENTER);
         handle.setBackgroundColor(Color.TRANSPARENT);
         final float[] startY = {-1};
         final boolean[] fired = {false};
         handle.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_DOWN) { startY[0] = e.getRawY(); fired[0] = false; return true; }
             if (e.getAction() == MotionEvent.ACTION_MOVE && !fired[0] && startY[0] >= 0
-                    && e.getRawY() - startY[0] > dp(36)) {
+                    && e.getRawY() - startY[0] > dp(26)) {
                 fired[0] = true; showShutter(); return true;
             }
             return true; // consume: system shade does not open, Mono shutter does
         });
         WindowManager.LayoutParams lp = overlayParams(
-                WindowManager.LayoutParams.MATCH_PARENT, dp(24), Gravity.TOP | Gravity.START);
+                WindowManager.LayoutParams.MATCH_PARENT, dp(30), Gravity.TOP | Gravity.START);
         lp.x = 0; lp.y = 0;
         try { wm.addView(handle, lp); edgeHandle = handle; } catch (Exception ignored) {}
     }
@@ -235,7 +239,7 @@ public class OverlayService extends Service {
         });
 
         LinearLayout head = new LinearLayout(c); head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView clock = tv(c, new SimpleDateFormat("HH:mm", Locale.ENGLISH).format(new Date()), 34, Color.WHITE, true);
+        TextView clock = tv(c, new SimpleDateFormat("h:mm a", Locale.ENGLISH).format(new Date()), 34, Color.WHITE, true);
         clock.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
         clock.setLetterSpacing(0.1f);
         head.addView(clock);
@@ -409,14 +413,22 @@ public class OverlayService extends Service {
         }
     }
     String batteryText() {
+        int pct = -1;
+        try {
+            android.os.BatteryManager bm = (android.os.BatteryManager) getSystemService(BATTERY_SERVICE);
+            if (bm != null) { int cap = bm.getIntProperty(android.os.BatteryManager.BATTERY_PROPERTY_CAPACITY); if (cap>=0&&cap<=100) pct=cap; }
+        } catch (Exception ignored) {}
+        boolean charging=false;
         try {
             Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
-            if (i == null) return "";
-            int level = i.getIntExtra(BatteryManager.EXTRA_LEVEL, -1);
-            int scale = i.getIntExtra(BatteryManager.EXTRA_SCALE, 100);
-            int pct = scale > 0 ? Math.round(level * 100f / scale) : level;
-            return "Battery " + pct + "%";
-        } catch (Exception e) { return ""; }
+            if (i != null) {
+                if (pct<0) { int level=i.getIntExtra(BatteryManager.EXTRA_LEVEL,-1); int scale=i.getIntExtra(BatteryManager.EXTRA_SCALE,-1);
+                    if(level>=0&&scale>0)pct=Math.max(0,Math.min(100,Math.round(level*100f/scale))); }
+                int status=i.getIntExtra(BatteryManager.EXTRA_STATUS,-1);
+                charging=status==BatteryManager.BATTERY_STATUS_CHARGING||status==BatteryManager.BATTERY_STATUS_FULL;
+            }
+        } catch (Exception ignored) {}
+        return pct<0?"":(charging?"⚡ ":"")+pct+"%";
     }
 
     // ---------- Volume panel overlay ----------
@@ -552,12 +564,13 @@ public class OverlayService extends Service {
         dot.setLayoutParams(dlp);
         root.addView(dot);
 
-        lockClock = tv(c, "00:00", 84, Color.WHITE, true);
-        lockClock.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        lockClock.setLetterSpacing(0.08f); lockClock.setGravity(Gravity.CENTER);
+        lockClock = new DotClockView(c);
         LinearLayout.LayoutParams clp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         clp.topMargin = dp(36); lockClock.setLayoutParams(clp);
         root.addView(lockClock);
+        lockAmpm = tv(c, "", 14, accent(), true);
+        lockAmpm.setLetterSpacing(0.35f); lockAmpm.setGravity(Gravity.CENTER);
+        root.addView(lockAmpm);
 
         lockDate = tv(c, "", 13, Color.rgb(180, 180, 180), true);
         lockDate.setLetterSpacing(0.25f); lockDate.setGravity(Gravity.CENTER);
@@ -602,12 +615,48 @@ public class OverlayService extends Service {
         handler.postDelayed(lockTick, 1000);
     }
     void updateLockClock() {
-        if (lockClock != null) lockClock.setText(new SimpleDateFormat("HH:mm", Locale.ENGLISH).format(new Date()));
+        if (lockClock != null) lockClock.setTime(new SimpleDateFormat("h:mm", Locale.ENGLISH).format(new Date()));
+        if (lockAmpm != null) lockAmpm.setText(new SimpleDateFormat("a", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH) + "  ●");
         if (lockDate != null) lockDate.setText(new SimpleDateFormat("EEE  dd MMM yyyy", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH));
         if (lockBattery != null) lockBattery.setText(batteryText());
     }
     void hideLock() {
         if (lockTick != null) handler.removeCallbacks(lockTick);
-        removeView(lockView); lockView = null; lockClock = null; lockDate = null; lockBattery = null;
+        removeView(lockView); lockView = null; lockClock = null; lockAmpm = null; lockDate = null; lockBattery = null;
+    }
+
+    class DotClockView extends View {
+        String text="12:00"; Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        DotClockView(Context c){super(c);}
+        void setTime(String t){if(!t.equals(text)){text=t;requestLayout();invalidate();}}
+        String[] pattern(char ch){
+            switch(ch){
+                case '0': return new String[]{"01110","10001","10011","10101","11001","10001","01110"};
+                case '1': return new String[]{"00100","01100","00100","00100","00100","00100","01110"};
+                case '2': return new String[]{"01110","10001","00001","00010","00100","01000","11111"};
+                case '3': return new String[]{"01110","10001","00001","00110","00001","10001","01110"};
+                case '4': return new String[]{"00010","00110","01010","10010","11111","00010","00010"};
+                case '5': return new String[]{"11111","10000","11110","00001","00001","10001","01110"};
+                case '6': return new String[]{"00110","01000","10000","11110","10001","10001","01110"};
+                case '7': return new String[]{"11111","00001","00010","00100","01000","01000","01000"};
+                case '8': return new String[]{"01110","10001","10001","01110","10001","10001","01110"};
+                case '9': return new String[]{"01110","10001","10001","01111","00001","00010","01100"};
+                case ':': return new String[]{"00000","00100","00100","00000","00100","00100","00000"};
+                default: return new String[]{"00000","00000","00000","00000","00000","00000","00000"};
+            }
+        }
+        protected void onMeasure(int wSpec,int hSpec){
+            int w=MeasureSpec.getSize(wSpec); int cols=text.length()*6-1;
+            setMeasuredDimension(w,Math.round(w/Math.max(1,cols)*7));
+        }
+        protected void onDraw(Canvas c){
+            int cols=text.length()*6-1; float spacing=getWidth()/Math.max(1f,cols);
+            for(int i=0;i<text.length();i++){String[] pat=pattern(text.charAt(i));
+                for(int row=0;row<7;row++)for(int col=0;col<5;col++){
+                    boolean lit=pat[row].charAt(col)=='1';
+                    p.setColor(lit?(text.charAt(i)==':'?accent():Color.WHITE):Color.rgb(42,42,42));
+                    c.drawCircle((i*6+col)*spacing+spacing/2f,row*spacing+spacing/2f,lit?spacing*0.34f:spacing*0.16f,p);
+                }}
+        }
     }
 }
