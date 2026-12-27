@@ -168,7 +168,8 @@ public class LockActivity extends Activity {
             return flat!=null && flat.contains(getPackageName());
         }catch(Exception e){return false;}
     }
-    void renderNotifications(){
+    void renderNotifications(){ if(notifBox!=null){notifBox.removeAllViews();notifBox.setVisibility(android.view.View.GONE);} if(prefs!=null&&prefs.getBoolean("lockNotifsOn",true))prefs.edit().putBoolean("lockNotifsOn",false).remove("lockNotifs").apply(); return; /* disabled
+
         if(notifBox==null||prefs==null)return;
         String json=prefs.getString("lockNotifs","[]");
         boolean access=notificationAccessEnabled();
@@ -203,6 +204,7 @@ public class LockActivity extends Activity {
             none.setPadding(dp(12),dp(18),dp(12),dp(18));notifBox.addView(none);
         }
     }
+    */
     void unlockStep(){ dismissToSystem(); } // v15: original password directly
     void dismissToSystem(){
         if(dismissing) return; dismissing=true;

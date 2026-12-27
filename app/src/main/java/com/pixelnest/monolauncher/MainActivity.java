@@ -178,6 +178,11 @@ public class MainActivity extends Activity {
         catch (Exception e) { try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (Exception ignored) {} }
     }
     void renderHomeNotifications() {
+        // Notifications feature removed/off at user request.
+        if (homeNotifBox != null) { homeNotifBox.removeAllViews(); homeNotifBox.setVisibility(View.GONE); }
+        if (prefs != null && prefs.getBoolean("lockNotifsOn", true)) prefs.edit().putBoolean("lockNotifsOn", false).remove("lockNotifs").apply();
+        return;
+        /* disabled notification rendering
         if (homeNotifBox == null || prefs == null) return;
         String json = prefs.getString("lockNotifs", "[]");
         boolean access = notificationAccessEnabled();
@@ -228,6 +233,7 @@ public class MainActivity extends Activity {
             np.topMargin = dp(8); none.setLayoutParams(np); homeNotifBox.addView(none);
         }
     }
+    */
 
     void loadPrefs() {
         theme = prefs.getInt("theme", 0);
@@ -928,7 +934,7 @@ public class MainActivity extends Activity {
 
     Bitmap iconBitmap(App a) { try {
         if (iconCache.size() > 400) iconCache.clear();
-        String key = a.pkg + "|v22final2-perfectdot13|" + iconMode;
+        String key = a.pkg + "|v22final4-premiumlogo26-nonotif|" + iconMode;
         Bitmap cached = iconCache.get(key);
         if (cached != null) return cached;
         int size = dp(56);
@@ -937,24 +943,58 @@ public class MainActivity extends Activity {
         if (a.icon != null) {
             Drawable d = a.icon.mutate();
             if (iconMode == 0) {
-                // v15 Nothing monochrome DOT icon: sample the original icon
-                // into a dot grid, white dots sized by brightness/alpha.
-                Bitmap tmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+                // Premium Nothing dot icon: keep the original logo recognisable.
+                // Sample the real (colour) logo on a fine 26x26 dot grid, remove
+                // the icon's flat background colour, then draw clean white dots
+                // whose size/alpha follows the logo shape + internal detail.
+                int src = Math.max(size * 3, 192);
+                Bitmap tmp = Bitmap.createBitmap(src, src, Bitmap.Config.ARGB_8888);
                 Canvas tc = new Canvas(tmp);
-                ColorMatrix m = new ColorMatrix(); m.setSaturation(0f);
-                d.setColorFilter(new ColorMatrixColorFilter(m));
-                d.setBounds(0, 0, size, size); d.draw(tc);
-                int gridN = 13; float step = size / (float) gridN; // perfect middle: 11 too few, 15 too dense
+                d.setColorFilter(null);
+                d.setBounds(0, 0, src, src); d.draw(tc);
+                // Estimate flat background from edge/corner pixels (premultiplied-safe averages).
+                long bgR=0,bgG=0,bgB=0,bgA=0; int bgN=0;
+                int[] edge = {2, src/4, src/2, (3*src)/4, src-3};
+                for (int e : edge) {
+                    int[] pts = {tmp.getPixel(e,2), tmp.getPixel(e,src-3), tmp.getPixel(2,e), tmp.getPixel(src-3,e)};
+                    for (int px : pts) { int a=Color.alpha(px); if(a>200){bgR+=Color.red(px);bgG+=Color.green(px);bgB+=Color.blue(px);bgA+=a;bgN++;} }
+                }
+                boolean hasBg = bgN >= 8;
+                float bgr = hasBg ? bgR/(float)bgN : 0, bgg = hasBg ? bgG/(float)bgN : 0, bgb = hasBg ? bgB/(float)bgN : 0;
+                float bgLum = (0.299f*bgr + 0.587f*bgg + 0.114f*bgb) / 255f;
+                int gridN = 26; float step = size / (float) gridN;
+                float cell = src / (float) gridN;
                 Paint dotP = new Paint(Paint.ANTI_ALIAS_FLAG);
                 for (int gy = 0; gy < gridN; gy++) for (int gx = 0; gx < gridN; gx++) {
-                    int px = tmp.getPixel(Math.min(size-1,(int)((gx+0.5f)*step)),
-                                          Math.min(size-1,(int)((gy+0.5f)*step)));
-                    int al = Color.alpha(px); if (al < 40) continue;
-                    float lum = (0.299f*Color.red(px)+0.587f*Color.green(px)+0.114f*Color.blue(px)) / 255f;
-                    float strength = (al/255f) * (0.20f + 0.80f*lum); if(strength<0.26f) continue;
-                    // plain black/white dots only - no red/blue speckles
-                    dotP.setColor(Color.argb(Math.round(35+180*strength), 255, 255, 255));
-                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(0.8f, step*0.27f*strength), dotP);
+                    // Average the whole cell (not one pixel) = smooth, arranged dots.
+                    long r=0,g=0,b=0,aSum=0; int n=0;
+                    int x0=(int)(gx*cell), x1=Math.max(x0+1,(int)((gx+1)*cell));
+                    int y0=(int)(gy*cell), y1=Math.max(y0+1,(int)((gy+1)*cell));
+                    for (int y=y0;y<y1;y+=2) for (int x=x0;x<x1;x+=2) {
+                        int px=tmp.getPixel(Math.min(src-1,x),Math.min(src-1,y));
+                        int a=Color.alpha(px); aSum+=a; r+=(long)Color.red(px)*a; g+=(long)Color.green(px)*a; b+=(long)Color.blue(px)*a; n++;
+                    }
+                    if (n==0) continue;
+                    float alpha = aSum/(255f*n); if (alpha < 0.08f) continue;
+                    float cr = aSum>0 ? r/(float)aSum : 0, cg = aSum>0 ? g/(float)aSum : 0, cb = aSum>0 ? b/(float)aSum : 0;
+                    float lum = (0.299f*cr + 0.587f*cg + 0.114f*cb) / 255f;
+                    float strength;
+                    if (hasBg) {
+                        float dr=(cr-bgr)/255f, dg=(cg-bgg)/255f, db=(cb-bgb)/255f;
+                        float dist=(float)Math.sqrt(dr*dr+dg*dg+db*db); // 0..~1.73
+                        float fg = Math.min(1f, Math.max(0f, (dist - 0.10f) / 0.42f));
+                        // Keep internal shading so the logo stays readable, not a blob.
+                        float shade = 0.62f + 0.38f * Math.abs(lum - bgLum);
+                        strength = alpha * fg * shade;
+                    } else {
+                        // Transparent-background logo: alpha is the shape, luminance is detail.
+                        strength = alpha * (0.45f + 0.55f*lum);
+                    }
+                    strength = (float)Math.pow(strength, 0.72f); // lift mid-tones, premium contrast
+                    if (strength < 0.16f) continue;
+                    dotP.setColor(Color.argb(Math.round(70 + 185*Math.min(1f,strength)), 255, 255, 255));
+                    float rad = step * (0.16f + 0.24f*Math.min(1f,strength));
+                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, rad, dotP);
                 }
                 tmp.recycle();
             } else {
@@ -1386,7 +1426,7 @@ public class MainActivity extends Activity {
         "• Mode button: volume panel-এর উপরে একটাই button — tap করলেই NORMAL → VIBRATE → SILENT\n" +
         "• MORE: volume panel-এর নিচে MORE চাপলে NORMAL/VIBRATE/SILENT + Media/Ring/Alarm/Notification/Call\n" +
         "• Floating text: MONO-র নিচের text-এ tap করে নিজের লেখা বসান\n" +
-        "• Lock: কালো Nothing dot clock, নিচের লাল dot টেনে ডান দিকে নিলেই আসল password; notification card-ও দেখাবে\n" +
+        "• Lock: কালো Nothing dot clock, নিচের লাল dot টেনে ডান দিকে নিলেই আসল password\n" +
         "• Torch: clock-এর উপর double-tap করলেই flashlight ON/OFF\n" +
         "• All Customization: Mono app খুললেই সরাসরি customization, অথবা widget long-press / ✦ ALL CUSTOMIZATION chip\n" +
         "• MOTO CUSTOMIZATION: Customize-এর ভিতরে — Moto app, wallpaper, display, gestures, sound, lock settings সরাসরি খুলবে\n" +
@@ -1451,13 +1491,6 @@ public class MainActivity extends Activity {
         TextView motoNote = tv("Moto phone হলে Moto app/Actions সরাসরি খুলবে; না থাকলে system settings-এ যাবে।", 11, dim(), false);
         LinearLayout.LayoutParams mnp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         mnp.topMargin=dp(8); motoNote.setLayoutParams(mnp); body.addView(motoNote);
-        LinearLayout rLockN = optRow(body, "HOME + LOCK NOTIFICATIONS · NOTHING GLASS");
-        boolean lnOn = prefs.getBoolean("lockNotifsOn", true);
-        boolean nAccess = notificationAccessEnabled();
-        rLockN.addView(optChip(lnOn ? "Notifications ON" : "Notifications OFF", lnOn, v -> { prefs.edit().putBoolean("lockNotifsOn", !lnOn).apply(); refresh.run(); }));
-        rLockN.addView(optChip(nAccess ? "Access ON ✓" : "Notification Access · Mono ON করুন", nAccess, v -> openNotificationAccess()));
-        rLockN.addView(optChip("Refresh notifications", false, v -> { requestNotificationRebind(); Toast.makeText(this, nAccess ? "Notifications refresh হচ্ছে…" : "আগে Notification Access ON করুন", Toast.LENGTH_SHORT).show(); }));
-        rLockN.addView(optChip("Preview lock · swipe →", false, v -> { Intent i = new Intent(this, LockActivity.class); i.putExtra("preview", true); startActivity(i); }));
         LinearLayout r1 = optRow(body, "THEME");
         for (int i = 0; i < 4; i++) {
             final int idx = i;

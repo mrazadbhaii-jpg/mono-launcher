@@ -6,7 +6,7 @@ android {
         applicationId = "com.pixelnest.monolauncher"
         minSdk = 29
         targetSdk = 34
-        versionCode = 28
+        versionCode = 29
         versionName = "22.0"
     }
     signingConfigs {
