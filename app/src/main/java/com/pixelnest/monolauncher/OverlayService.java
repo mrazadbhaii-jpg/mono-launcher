@@ -225,7 +225,7 @@ public class OverlayService extends Service {
     static final int[] VOL_STREAMS = {AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING,
             AudioManager.STREAM_ALARM, AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_VOICE_CALL};
     static final String[] VOL_NAMES = {"MEDIA", "RING", "ALARM", "NOTIFY", "CALL"};
-    boolean volExpanded = false; TextView modeBtn;
+    boolean volExpanded = false; TextView modeBtn; TextView[] modeRows = new TextView[3]; TextView volStreamName; DotClockView volDotPct;
     DotTrack[] rowTracks = new DotTrack[5];
     TextView[] rowPcts = new TextView[5];
 
@@ -318,61 +318,71 @@ public class OverlayService extends Service {
         if (volumeView != null) { updateVolumePanel(); scheduleHideVolume(); return; }
         Context c = themed();
         LinearLayout card = new LinearLayout(c);
-        card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(6), dp(7), dp(6), dp(7));
-        card.setBackground(box(Color.rgb(3, 3, 3), Color.rgb(44, 44, 44), 22));
+        card.setOrientation(LinearLayout.VERTICAL);
+        card.setPadding(dp(9), dp(10), dp(9), dp(9));
+        card.setBackground(box(Color.rgb(2, 2, 2), Color.rgb(38, 38, 38), 24));
 
-        // v20 top: ONE mode button, tap cycles NORMAL -> VIBRATE -> SILENT
-        modeBtn = tv(c, "NORMAL ●", 8, Color.WHITE, true);
-        modeBtn.setGravity(Gravity.CENTER); modeBtn.setLetterSpacing(0.16f);
-        modeBtn.setPadding(dp(4), dp(6), dp(4), dp(6));
-        modeBtn.setBackground(box(Color.rgb(22,22,22), accent(), 18));
-        modeBtn.setOnClickListener(v -> cycleRingerMode());
-        card.addView(modeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
-        TextView modeHint = tv(c, "TAP = MODE", 7, Color.rgb(130,130,130), true);
-        modeHint.setGravity(Gravity.CENTER); modeHint.setLetterSpacing(0.22f);
-        LinearLayout.LayoutParams mhp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        mhp.topMargin = dp(3); modeHint.setLayoutParams(mhp); card.addView(modeHint);
+        // Option 2, thinner: Media + dot % left, slim slider right,
+        // NORMAL / VIBRATE / SILENT rows, MORE below.
+        LinearLayout top = new LinearLayout(c);
+        top.setOrientation(LinearLayout.HORIZONTAL); top.setGravity(Gravity.CENTER_VERTICAL);
+        TextView speaker = tv(c, "◖))", 13, Color.WHITE, true);
+        top.addView(speaker);
+        volStreamName = tv(c, "Media", 13, Color.WHITE, false);
+        volStreamName.setLetterSpacing(0.02f);
+        LinearLayout.LayoutParams snp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
+        snp.leftMargin = dp(6); top.addView(volStreamName, snp);
+        TextView closeTop = tv(c, "×", 16, Color.rgb(150,150,150), false);
+        closeTop.setGravity(Gravity.CENTER); closeTop.setPadding(dp(6), 0, dp(2), 0);
+        closeTop.setOnClickListener(v -> hideVolume());
+        top.addView(closeTop);
+        card.addView(top, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView volLabel = tv(c, "VOLUME", 9, Color.rgb(170,170,170), true);
-        volLabel.setGravity(Gravity.CENTER); volLabel.setLetterSpacing(0.3f);
-        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vlp.topMargin = dp(8); volLabel.setLayoutParams(vlp); card.addView(volLabel);
-
-        TextView plus = tv(c, "+", 18, Color.WHITE, true);
-        plus.setGravity(Gravity.CENTER); plus.setPadding(dp(10), dp(1), dp(10), dp(0));
-        bindRepeatStep(plus, volStream, 1);
-        card.addView(plus);
-
-        // v20: long vertical dot bar
+        LinearLayout middle = new LinearLayout(c);
+        middle.setOrientation(LinearLayout.HORIZONTAL); middle.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout left = new LinearLayout(c);
+        left.setOrientation(LinearLayout.VERTICAL);
+        volDotPct = new DotClockView(c);
+        left.addView(volDotPct, new LinearLayout.LayoutParams(dp(76), ViewGroup.LayoutParams.WRAP_CONTENT));
+        volPct = tv(c, "VOLUME", 8, Color.rgb(165,165,165), false);
+        volPct.setLetterSpacing(0.28f);
+        LinearLayout.LayoutParams vpp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vpp.topMargin = dp(5); left.addView(volPct, vpp);
+        middle.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
         volBar = new VolumeBar(c);
-        int volH = prefs.getInt("volumeSize",1)==0?142:prefs.getInt("volumeSize",1)==2?198:168;
-        card.addView(volBar, new LinearLayout.LayoutParams(dp(22), dp(volH)));
+        int volH = prefs.getInt("volumeSize",1)==0?128:prefs.getInt("volumeSize",1)==2?172:150;
+        middle.addView(volBar, new LinearLayout.LayoutParams(dp(16), dp(volH)));
+        LinearLayout.LayoutParams midp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        midp.topMargin = dp(8); midp.bottomMargin = dp(8);
+        card.addView(middle, midp);
 
-        volPct = tv(c, "0%", 16, Color.WHITE, true);
-        volPct.setGravity(Gravity.CENTER);
-        card.addView(volPct);
-        TextView streamName = tv(c, streamLabel(stream), 8, accent(), true);
-        streamName.setGravity(Gravity.CENTER); streamName.setLetterSpacing(0.28f);
-        card.addView(streamName);
+        LinearLayout modes = new LinearLayout(c);
+        modes.setOrientation(LinearLayout.VERTICAL);
+        modes.setPadding(dp(3), dp(3), dp(3), dp(3));
+        modes.setBackground(box(Color.rgb(14,14,14), Color.rgb(30,30,30), 18));
+        String[] modeNames = {"◖))   NORMAL", "≋   VIBRATE", "◖×   SILENT"};
+        int[] modeVals = {AudioManager.RINGER_MODE_NORMAL, AudioManager.RINGER_MODE_VIBRATE, AudioManager.RINGER_MODE_SILENT};
+        for (int i = 0; i < 3; i++) {
+            final int mv = modeVals[i];
+            TextView row = tv(c, modeNames[i], 10, Color.WHITE, false);
+            row.setLetterSpacing(0.14f);
+            row.setPadding(dp(10), dp(9), dp(8), dp(9));
+            row.setOnClickListener(v -> setRingerMode(mv));
+            modeRows[i] = row;
+            modes.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        }
+        card.addView(modes, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        TextView minus = tv(c, "−", 18, Color.WHITE, true);
-        minus.setGravity(Gravity.CENTER); minus.setPadding(dp(10), dp(0), dp(10), dp(1));
-        bindRepeatStep(minus, volStream, -1);
-        card.addView(minus);
-        TextView holdHint = tv(c, "HOLD = FAST", 7, Color.rgb(130,130,130), true);
-        holdHint.setGravity(Gravity.CENTER); holdHint.setLetterSpacing(0.2f);
-        card.addView(holdHint);
-
-        // below: settings / all volumes expand
-        TextView expand = tv(c, volExpanded ? "SETTINGS · ALL VOLUMES  ▴" : "SETTINGS · ALL VOLUMES  ▾", 9, accent(), true);
-        expand.setGravity(Gravity.CENTER); expand.setLetterSpacing(0.14f);
-        expand.setPadding(dp(8), dp(10), dp(8), dp(4));
+        TextView expand = tv(c, volExpanded ? "LESS        ▴" : "MORE        ···", 10, Color.WHITE, false);
+        expand.setGravity(Gravity.CENTER); expand.setLetterSpacing(0.22f);
+        expand.setPadding(dp(8), dp(10), dp(8), dp(10));
+        expand.setBackground(box(Color.rgb(14,14,14), Color.rgb(30,30,30), 18));
         expand.setOnClickListener(v -> {
             prefs.edit().putBoolean("volExpanded20", !volExpanded).apply();
             hideVolume(); showVolumePanel(volStream);
         });
-        card.addView(expand);
+        LinearLayout.LayoutParams exp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        exp.topMargin = dp(7); card.addView(expand, exp);
 
         if (volExpanded) {
             for (int i = 0; i < VOL_STREAMS.length; i++) {
@@ -401,13 +411,8 @@ public class OverlayService extends Service {
                 card.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
             }
         }
-        TextView closeVol = tv(c, "✕ CLOSE", 9, Color.rgb(150, 150, 150), true);
-        closeVol.setGravity(Gravity.CENTER); closeVol.setLetterSpacing(0.2f);
-        closeVol.setPadding(dp(10), dp(8), dp(10), dp(2));
-        closeVol.setOnClickListener(v -> hideVolume());
-        card.addView(closeVol);
 
-        WindowManager.LayoutParams lp = overlayParams(dp(volExpanded ? 238 : 68),
+        WindowManager.LayoutParams lp = overlayParams(dp(volExpanded ? 226 : 126),
                 WindowManager.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
         lp.x = dp(6);
         try { wm.addView(card, lp); volumeView = card; } catch (Exception ignored) { return; }
@@ -420,15 +425,21 @@ public class OverlayService extends Service {
     }
     void updateVolumePanel() {
         int pct = targetPct(volStream);
-        if (volPct != null) volPct.setText(pct + "%");
+        if (volDotPct != null) volDotPct.setTime(pct + "%");
+        if (volStreamName != null) {
+            String n = streamLabel(volStream);
+            volStreamName.setText(n.charAt(0) + n.substring(1).toLowerCase(Locale.ENGLISH));
+        }
         if (volBar != null) { volBar.fraction = pct / 100f; volBar.invalidate(); }
         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-        if (am != null && modeBtn != null) {
+        if (am != null) {
             int rm = am.getRingerMode();
-            String name = rm == AudioManager.RINGER_MODE_VIBRATE ? "VIBRATE ≋"
-                    : rm == AudioManager.RINGER_MODE_SILENT ? "SILENT ○" : "NORMAL ●";
-            modeBtn.setText(name);
-            modeBtn.setTextColor(rm == AudioManager.RINGER_MODE_NORMAL ? Color.WHITE : accent());
+            int[] vals = {AudioManager.RINGER_MODE_NORMAL, AudioManager.RINGER_MODE_VIBRATE, AudioManager.RINGER_MODE_SILENT};
+            for (int i = 0; i < 3; i++) if (modeRows[i] != null) {
+                boolean active = rm == vals[i];
+                modeRows[i].setBackground(active ? box(accent(), 0, 14) : null);
+                modeRows[i].setTextColor(Color.WHITE);
+            }
         }
         for (int i = 0; i < VOL_STREAMS.length; i++) {
             int p = targetPct(VOL_STREAMS[i]);
@@ -444,7 +455,7 @@ public class OverlayService extends Service {
     void hideVolume() {
         handler.removeCallbacks(hideVolumeLater);
         removeView(volumeView); volumeView = null; volBar = null; volPct = null; modeBtn = null;
-        rowTracks = new DotTrack[5]; rowPcts = new TextView[5]; volumeShownAt = 0;
+        rowTracks = new DotTrack[5]; rowPcts = new TextView[5]; modeRows = new TextView[3]; volStreamName = null; volDotPct = null; volumeShownAt = 0;
     }
 
     // Curved arc of dots (Nothing dot-dot), drag along curve = precise %
@@ -462,20 +473,20 @@ public class OverlayService extends Service {
             if (Math.abs(diff) > 0.0015f) { shown += diff * 0.58f; glow = Math.min(1f, glow + 0.25f); postInvalidateOnAnimation(); }
             else { shown = fraction; glow *= 0.82f; if (glow > 0.03f) postInvalidateOnAnimation(); }
             // thin straight track
-            p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeWidth(dp(3.5f));
+            p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeWidth(dp(2.5f));
             p.setColor(Color.rgb(38,38,38));
             float[] b = pointAt(0), tp = pointAt(1), hd = pointAt(shown);
             canvas.drawLine(b[0], b[1], tp[0], tp[1], p);
             p.setColor(Color.WHITE); canvas.drawLine(b[0], b[1], hd[0], hd[1], p);
-            int dots = 21;
+            int dots = 17;
             for (int i = 0; i < dots; i++) {
                 float t = i / (float) (dots - 1);
                 float[] pt = pointAt(t);
                 boolean lit = t <= shown + 0.001f;
                 boolean head = Math.abs(t - shown) < 1f / (dots - 1);
                 if (head && glow > 0.03f) { p.setColor(Color.argb(Math.round(90*glow),255,45,32)); canvas.drawCircle(pt[0], pt[1], dp(9), p); }
-                p.setColor(head ? accent() : lit ? Color.WHITE : Color.rgb(48, 48, 48));
-                canvas.drawCircle(pt[0], pt[1], head ? dp(5f) : lit ? dp(2.6f) : dp(1.8f), p);
+                p.setColor(lit ? Color.WHITE : Color.rgb(48, 48, 48));
+                canvas.drawCircle(pt[0], pt[1], head ? dp(4.5f) : lit ? dp(2f) : dp(1.4f), p);
             }
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
@@ -618,6 +629,7 @@ public class OverlayService extends Service {
                 case '8': return new String[]{"01110","10001","10001","01110","10001","10001","01110"};
                 case '9': return new String[]{"01110","10001","10001","01111","00001","00010","01100"};
                 case ':': return new String[]{"00000","00100","00100","00000","00100","00100","00000"};
+                case '%': return new String[]{"11001","11010","00010","00100","01000","01011","10011"};
                 default: return new String[]{"00000","00000","00000","00000","00000","00000","00000"};
             }
         }
