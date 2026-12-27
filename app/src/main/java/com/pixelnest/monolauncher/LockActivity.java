@@ -33,7 +33,7 @@ public class LockActivity extends Activity {
     SharedPreferences prefs;
     Handler handler = new Handler(Looper.getMainLooper());
     DotClock clock; TextView ampm; View rootView;
-    boolean preview = false; boolean dismissing = false;
+    boolean preview = false; boolean dismissing = false; boolean swipeDone = false; View frameView; TextView dragLabelView;
     Runnable tick;
 
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
@@ -73,9 +73,10 @@ public class LockActivity extends Activity {
                 },450);
             }
         }
+        if(rootView!=null && !dismissing){ rootView.animate().cancel(); rootView.setTranslationX(0); rootView.setAlpha(1f); rootView.setScaleX(1f); rootView.setScaleY(1f); }
         startTick();
     }
-    @Override protected void onPause(){super.onPause();showing=false;if(tick!=null)handler.removeCallbacks(tick);}
+    @Override protected void onPause(){super.onPause();if(tick!=null)handler.removeCallbacks(tick);} // showing stays true until destroy: system password pauses us, clearing it allowed duplicate/flash
     @Override protected void onDestroy(){showing=false;if(tick!=null)handler.removeCallbacks(tick);super.onDestroy();}
     @Override public void onBackPressed(){ if(preview)finish(); }
 
@@ -90,7 +91,7 @@ public class LockActivity extends Activity {
         if(ampm!=null)ampm.setText(new SimpleDateFormat("a",Locale.ENGLISH).format(now).toUpperCase(Locale.ENGLISH)+"  ●");
     }
     void showLockUi(){
-        FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(Color.BLACK);
+        FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(Color.BLACK);frameView=frame;
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);root.setPadding(dp(24),dp(56),dp(24),dp(32));
         root.setBackgroundColor(Color.BLACK); // v21 pure black Nothing
@@ -132,19 +133,19 @@ public class LockActivity extends Activity {
         }
         LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1);
         nlp.topMargin=dp(14);nsv.setLayoutParams(nlp);root.addView(nsv);
-        TextView dragLabel=tv("DRAG DOT TO UNLOCK  →",10,Color.rgb(170,170,170),true);
+        TextView dragLabel=tv("DRAG DOT TO UNLOCK  →",10,Color.rgb(170,170,170),true);dragLabelView=dragLabel;
         dragLabel.setGravity(Gravity.CENTER);dragLabel.setLetterSpacing(0.3f);root.addView(dragLabel);
         DragDots drag=new DragDots();drag.onUnlock=this::unlockStep;
         LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(64));
         dlp.topMargin=dp(6);drag.setLayoutParams(dlp);root.addView(drag);
         TextView unlock=dragLabel;
         // left -> right swipe with glass slide animation
-        final float[] sx={-1};final boolean[] done={false};final long[] st={0};final float[] lastX={0};final float[] vel={0};
+        final float[] sx={-1};final long[] st={0};final float[] lastX={0};final float[] vel={0};
         frame.setOnTouchListener((v,e)->{
             switch(e.getAction()){
                 case android.view.MotionEvent.ACTION_DOWN: sx[0]=e.getRawX(); lastX[0]=e.getRawX(); st[0]=System.currentTimeMillis(); vel[0]=0; root.animate().cancel(); return true;
                 case android.view.MotionEvent.ACTION_MOVE: {
-                    if(sx[0]<0||done[0])return true;
+                    if(sx[0]<0||swipeDone)return true;
                     float dx=Math.max(0,e.getRawX()-sx[0]);
                     long nowMs=System.currentTimeMillis();
                     if(nowMs>st[0]) vel[0]=(e.getRawX()-lastX[0])/Math.max(1f,(nowMs-st[0]))*1000f;
@@ -159,8 +160,8 @@ public class LockActivity extends Activity {
                 case android.view.MotionEvent.ACTION_UP:
                 case android.view.MotionEvent.ACTION_CANCEL: {
                     float dx=sx[0]<0?0:e.getRawX()-sx[0];sx[0]=-1;
-                    if((dx>frame.getWidth()*0.28f||vel[0]>900f)&&!done[0]){
-                        done[0]=true;
+                    if((dx>frame.getWidth()*0.20f||vel[0]>650f)&&!swipeDone){
+                        swipeDone=true;
                         root.animate().translationX(frame.getWidth()).alpha(0f).scaleX(0.94f).scaleY(0.94f).setDuration(300)
                             .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
                             .withEndAction(this::unlockStep).start();
@@ -187,13 +188,58 @@ public class LockActivity extends Activity {
                 @Override public void onDismissCancelled(){
                     // password cancelled: restore Mono lock fully (was left
                     // translated/faded -> old screen showed through)
-                    dismissing=false;
+                    dismissing=false; swipeDone=false;
                     if(rootView!=null){ rootView.animate().cancel();
                         rootView.setTranslationX(0); rootView.setAlpha(1f); rootView.setScaleX(1f); rootView.setScaleY(1f); }
                 }
                 @Override public void onDismissError(){finish();}
             }); else finish();
         }catch(Exception e){finish();}
+    }
+    // Slide works starting anywhere (children like notification ScrollView
+    // used to swallow the touch, so slide sometimes did nothing). Bottom
+    // drag-dot area keeps its own touch.
+    float dSx=-1,dSy=-1; boolean dSliding=false;
+    @Override public boolean dispatchTouchEvent(android.view.MotionEvent e){
+        try{
+            int h=getWindow().getDecorView().getHeight();
+            switch(e.getAction()){
+                case android.view.MotionEvent.ACTION_DOWN:
+                    dSx=e.getRawX(); dSy=e.getRawY(); dSliding=false; break;
+                case android.view.MotionEvent.ACTION_MOVE:
+                    if(dSx>=0 && !swipeDone && e.getRawY()<h-dp(130)){
+                        float dx=e.getRawX()-dSx, dy=Math.abs(e.getRawY()-dSy);
+                        if(dx>dp(22) && dx>dy*1.4f) dSliding=true;
+                        if(dSliding && rootView!=null){
+                            float k=Math.max(0f,dx)/Math.max(1f,getWindow().getDecorView().getWidth());
+                            rootView.setTranslationX(Math.max(0f,dx)*0.92f);
+                            rootView.setScaleX(1f-k*0.05f); rootView.setScaleY(1f-k*0.05f);
+                            rootView.setAlpha(Math.max(0.2f,1f-k*0.9f));
+                            if(dragLabelView!=null)dragLabelView.setTranslationX(Math.max(0f,dx)*0.3f);
+                            return true;
+                        }
+                    }
+                    break;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    if(dSliding && rootView!=null){
+                        float dx=e.getRawX()-dSx; dSliding=false; dSx=-1;
+                        if(dx>getWindow().getDecorView().getWidth()*0.20f && !swipeDone){
+                            swipeDone=true;
+                            rootView.animate().translationX(getWindow().getDecorView().getWidth()).alpha(0f)
+                                .setDuration(280).setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
+                                .withEndAction(this::unlockStep).start();
+                        }else{
+                            rootView.animate().translationX(0).alpha(1f).scaleX(1f).scaleY(1f).setDuration(340)
+                                .setInterpolator(new android.view.animation.OvershootInterpolator(0.9f)).start();
+                            if(dragLabelView!=null)dragLabelView.animate().translationX(0).setDuration(340).start();
+                        }
+                        return true;
+                    }
+                    dSx=-1; break;
+            }
+        }catch(Exception ignored){}
+        return super.dispatchTouchEvent(e);
     }
     class DragDots extends View{
         float progress=0f; boolean dragging=false; Runnable onUnlock; Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
@@ -223,7 +269,7 @@ public class LockActivity extends Activity {
                 case android.view.MotionEvent.ACTION_UP:
                 case android.view.MotionEvent.ACTION_CANCEL:
                     dragging=false;
-                    if(progress>0.55f){
+                    if(progress>0.42f){
                         final float from=progress;final long t0=System.currentTimeMillis();
                         Runnable anim=new Runnable(){public void run(){
                             float k=Math.min(1f,(System.currentTimeMillis()-t0)/220f);

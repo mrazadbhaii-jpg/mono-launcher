@@ -166,8 +166,12 @@ public class OverlayService extends Service {
             @Override public void onReceive(Context c, Intent i) {
                 String a = i.getAction();
                 if (Intent.ACTION_SCREEN_ON.equals(a)) {
+                    // keyguard state settles at different times per phone:
+                    // retry a few times so the slide lock reliably appears
                     maybeShowLock();
-                    handler.postDelayed(() -> maybeShowLock(), 250);
+                    handler.postDelayed(() -> maybeShowLock(), 300);
+                    handler.postDelayed(() -> maybeShowLock(), 900);
+                    handler.postDelayed(() -> maybeShowLock(), 1800);
                 } else if (Intent.ACTION_SCREEN_OFF.equals(a)) {
                     hideLock(); hideVolume();
                 } else if (Intent.ACTION_USER_PRESENT.equals(a)) {
@@ -281,13 +285,13 @@ public class OverlayService extends Service {
                 rep[0] = new Runnable() {
                     public void run() {
                         tick[0]++;
-                        int step = tick[0] < 4 ? 1 : tick[0] < 9 ? 2 : tick[0] < 16 ? 5 : 10;
+                        int step = tick[0] <= 2 ? 1 : tick[0] <= 5 ? 2 : tick[0] <= 9 ? 4 : tick[0] <= 14 ? 7 : 10;
                         setPercent(stream, targetPct(stream) + dir * step);
                         updateVolumePanel(); scheduleHideVolume();
-                        handler.postDelayed(this, tick[0] < 4 ? 320 : tick[0] < 9 ? 160 : 90);
+                        handler.postDelayed(this, tick[0] <= 2 ? 240 : tick[0] <= 5 ? 170 : tick[0] <= 9 ? 120 : 85);
                     }
                 };
-                handler.postDelayed(rep[0], 420);
+                handler.postDelayed(rep[0], 380);
                 return true;
             }
             if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
@@ -528,7 +532,7 @@ public class OverlayService extends Service {
                 // v14: real showWhenLocked Activity (overlay windows can sit
                 // UNDER the keyguard on many phones -> lock never appeared)
                 Intent i = new Intent(this, LockActivity.class);
-                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP | Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_REORDER_TO_FRONT | Intent.FLAG_ACTIVITY_NO_ANIMATION);
                 startActivity(i);
             } else if (!locked) { hideLock(); }
         } catch (Exception ignored) {}

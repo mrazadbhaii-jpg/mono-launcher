@@ -15,6 +15,22 @@ public class ClearService extends AccessibilityService {
     public static ClearService instance;
     Handler handler = new Handler(Looper.getMainLooper());
     long lastVolKeyAt = 0;
+    long lastLockCheckAt = 0;
+    Runnable volHold; int volHoldDir = 0; int volHoldTick = 0;
+    void stopVolHold(){ if(volHold!=null) handler.removeCallbacks(volHold); volHold=null; volHoldDir=0; volHoldTick=0; }
+    void startVolHold(int dir){
+        stopVolHold(); volHoldDir=dir; volHoldTick=0;
+        volHold=new Runnable(){ public void run(){
+            if(OverlayService.instance==null || volHoldDir==0) return;
+            volHoldTick++;
+            // hold: starts gentle then clearly fast (user-friendly ramp)
+            int step = volHoldTick<=2?1 : volHoldTick<=5?2 : volHoldTick<=9?4 : volHoldTick<=14?7 : 10;
+            OverlayService.instance.adjustVolume(volHoldDir, step);
+            long delay = volHoldTick<=2?240 : volHoldTick<=5?170 : volHoldTick<=9?120 : 85;
+            handler.postDelayed(this, delay);
+        }};
+        handler.postDelayed(volHold, 380); // light click (<380ms) = exactly 1%
+    }
 
     @Override protected void onServiceConnected() {
         instance = this;
@@ -47,17 +63,16 @@ public class ClearService extends AccessibilityService {
                         }
                         return true;
                     }
-                    if (event.getAction() == KeyEvent.ACTION_DOWN) {
-                        long now = System.currentTimeMillis();
-                        int rep = event.getRepeatCount();
-                        // v20: light tap = 1%; holding repeats faster with bigger steps
-                        if (rep == 0 && now - lastVolKeyAt < 90) return true;
-                        if (rep > 0 && now - lastVolKeyAt < 55) return true;
-                        lastVolKeyAt = now;
-                        int dir = code == KeyEvent.KEYCODE_VOLUME_UP ? 1
-                                : code == KeyEvent.KEYCODE_VOLUME_DOWN ? -1 : 0;
-                        int step = rep <= 2 ? 1 : rep <= 6 ? 2 : rep <= 12 ? 5 : 10;
-                        OverlayService.instance.adjustVolume(dir, step);
+                    int dir = code == KeyEvent.KEYCODE_VOLUME_UP ? 1
+                            : code == KeyEvent.KEYCODE_VOLUME_DOWN ? -1 : 0;
+                    if (event.getAction() == KeyEvent.ACTION_DOWN && event.getRepeatCount() == 0) {
+                        // light click = exactly 1%; own timer handles hold
+                        // (system repeat timing varied by phone -> felt broken)
+                        lastVolKeyAt = System.currentTimeMillis();
+                        OverlayService.instance.adjustVolume(dir, 1);
+                        if (dir != 0) startVolHold(dir);
+                    } else if (event.getAction() == KeyEvent.ACTION_UP) {
+                        stopVolHold();
                     }
                     return true;
                 } else if (OverlayService.instance != null) {
@@ -70,7 +85,7 @@ public class ClearService extends AccessibilityService {
 
     @Override public void onInterrupt() {}
     @Override public boolean onUnbind(android.content.Intent intent) {
-        handler.removeCallbacksAndMessages(null);
+        stopVolHold(); handler.removeCallbacksAndMessages(null);
         instance = null;
         return super.onUnbind(intent);
     }
@@ -99,8 +114,11 @@ public class ClearService extends AccessibilityService {
             try {
                 String p0 = event.getPackageName()==null?"":event.getPackageName().toString();
                 String c0 = event.getClassName()==null?"":event.getClassName().toString().toLowerCase(Locale.ENGLISH);
+                long nowL = System.currentTimeMillis();
+                boolean keyguardEvt = p0.contains("systemui") && (c0.contains("keyguard") || c0.contains("lockscreen") || c0.contains("notification shade") || c0.contains("statusbar"));
                 if (pr.getBoolean("overlayEnabled", false) && pr.getBoolean("overlayLock", true)
-                        && p0.contains("systemui") && (c0.contains("keyguard") || c0.contains("lockscreen"))) {
+                        && keyguardEvt && nowL - lastLockCheckAt > 700) {
+                    lastLockCheckAt = nowL;
                     if (OverlayService.instance != null) OverlayService.instance.maybeShowLock();
                     else OverlayService.start(this);
                 }

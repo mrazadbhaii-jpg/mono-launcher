@@ -833,7 +833,7 @@ public class MainActivity extends Activity {
 
     Bitmap iconBitmap(App a) { try {
         if (iconCache.size() > 400) iconCache.clear();
-        String key = a.pkg + "|v22u-redspeckle|" + iconMode + "|" + accent() + "|" + (redTouch?redIntensity:0);
+        String key = a.pkg + "|v22u-plaindot|" + iconMode;
         Bitmap cached = iconCache.get(key);
         if (cached != null) return cached;
         int size = dp(56);
@@ -857,12 +857,9 @@ public class MainActivity extends Activity {
                     int al = Color.alpha(px); if (al < 40) continue;
                     float lum = (0.299f*Color.red(px)+0.587f*Color.green(px)+0.114f*Color.blue(px)) / 255f;
                     float strength = (al/255f) * (0.18f + 0.82f*lum); if(strength<0.16f) continue;
-                    // v22u: black/white dot icon with red speckles inside
-                    int hash = (a.pkg.hashCode() ^ (gx*73856093) ^ (gy*19349663)) & 0x7fffffff;
-                    boolean speckle = redTouch && (hash % 100) < Math.max(4, redIntensity/3);
-                    if (speckle) dotP.setColor(Color.argb(Math.round(120+135*strength), 255, 45, 32));
-                    else dotP.setColor(Color.argb(Math.round(45+210*strength), 255, 255, 255));
-                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(0.8f, step*(speckle?0.42f:0.36f)*strength), dotP);
+                    // plain black/white dots only - no red/blue speckles
+                    dotP.setColor(Color.argb(Math.round(45+210*strength), 255, 255, 255));
+                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(0.8f, step*0.36f*strength), dotP);
                 }
                 tmp.recycle();
             } else {
@@ -871,7 +868,7 @@ public class MainActivity extends Activity {
                 d.setBounds(0, 0, size, size);
                 d.draw(c);
             }
-            // red is now speckles inside the dots (above), no full wash
+            // plain dot icon, no colour wash
         }
         iconCache.put(key, bmp);
         return bmp;
@@ -890,7 +887,7 @@ public class MainActivity extends Activity {
         FrameLayout iconBox = new FrameLayout(this);
         int iconSize = dp(iconSizePref);
         iconBox.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
-        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : Color.rgb(8,8,8), redTouch ? Color.argb(70 + redIntensity, 255, 45, 32) : Color.rgb(42,42,42), shapeRadius()));
+        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : Color.rgb(8,8,8), Color.rgb(42,42,42), shapeRadius()));
         ImageView iv = new ImageView(this);
         iv.setImageBitmap(iconBitmap(a));
         int pad = dp(7);
