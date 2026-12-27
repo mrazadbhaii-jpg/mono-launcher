@@ -37,6 +37,7 @@ public class LockActivity extends Activity {
     Runnable tick;
 
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
+    float dp(float v){return v*getResources().getDisplayMetrics().density;}
     int accent(){int a=prefs.getInt("accent",0);return a!=0?a:Color.rgb(255,45,32);}
     boolean nothingText(){return prefs.getBoolean("nothingLanguage",true)&&prefs.getBoolean("lockNothingText",true);}
     GradientDrawable box(int fill,int stroke,int r){GradientDrawable g=new GradientDrawable();g.setColor(fill);g.setCornerRadius(dp(r));if(stroke!=0)g.setStroke(dp(1),stroke);return g;}
