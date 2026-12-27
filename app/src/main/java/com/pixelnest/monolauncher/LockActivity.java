@@ -32,8 +32,8 @@ public class LockActivity extends Activity {
     public static boolean showing = false;
     SharedPreferences prefs;
     Handler handler = new Handler(Looper.getMainLooper());
-    DotClock clock; TextView ampm;
-    boolean preview = false;
+    DotClock clock; TextView ampm; View rootView;
+    boolean preview = false; boolean dismissing = false;
     Runnable tick;
 
     int dp(int v){return Math.round(v*getResources().getDisplayMetrics().density);}
@@ -48,6 +48,9 @@ public class LockActivity extends Activity {
     }
 
     @Override protected void onCreate(Bundle b){
+        // v22u: black from the very first frame, no window animation flash
+        try{ getWindow().setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.BLACK));
+             getWindow().setWindowAnimations(0); }catch(Exception ignored){}
         super.onCreate(b);
         prefs=getSharedPreferences("mono",MODE_PRIVATE);
         preview=getIntent()!=null&&getIntent().getBooleanExtra("preview",false);
@@ -59,7 +62,16 @@ public class LockActivity extends Activity {
         super.onResume();showing=true;
         if(!preview){
             KeyguardManager km=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
-            if(km!=null&&!km.isKeyguardLocked()&&!km.isDeviceLocked()){finish();return;}
+            // v22u: keyguard state can read unlocked for a moment while the
+            // system lock is still coming up -> that finished Mono and the
+            // old system lock flashed. Only finish after a short grace
+            // re-check, and never while a dismiss is in progress.
+            if(km!=null&&!km.isKeyguardLocked()&&!km.isDeviceLocked()&&!dismissing){
+                handler.postDelayed(()->{
+                    KeyguardManager k2=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
+                    if(!preview&&!dismissing&&k2!=null&&!k2.isKeyguardLocked()&&!k2.isDeviceLocked()) finish();
+                },450);
+            }
         }
         startTick();
     }
@@ -83,7 +95,7 @@ public class LockActivity extends Activity {
         root.setGravity(Gravity.CENTER_HORIZONTAL);root.setPadding(dp(24),dp(56),dp(24),dp(32));
         root.setBackgroundColor(Color.BLACK); // v21 pure black Nothing
         FrameLayout.LayoutParams rp=new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT);
-        rp.setMargins(dp(14),dp(14),dp(14),dp(14));frame.addView(root,rp);
+        rp.setMargins(dp(14),dp(14),dp(14),dp(14));frame.addView(root,rp);rootView=root;
         clock=new DotClock();LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         clp.topMargin=dp(30);clp.leftMargin=dp(4);clp.rightMargin=dp(4);clock.setLayoutParams(clp);root.addView(clock);
         ampm=tv("",14,accent(),true);ampm.setGravity(Gravity.CENTER);root.addView(ampm);
@@ -127,29 +139,35 @@ public class LockActivity extends Activity {
         dlp.topMargin=dp(6);drag.setLayoutParams(dlp);root.addView(drag);
         TextView unlock=dragLabel;
         // left -> right swipe with glass slide animation
-        final float[] sx={-1};final boolean[] done={false};
+        final float[] sx={-1};final boolean[] done={false};final long[] st={0};final float[] lastX={0};final float[] vel={0};
         frame.setOnTouchListener((v,e)->{
             switch(e.getAction()){
-                case android.view.MotionEvent.ACTION_DOWN: sx[0]=e.getRawX(); return true;
+                case android.view.MotionEvent.ACTION_DOWN: sx[0]=e.getRawX(); lastX[0]=e.getRawX(); st[0]=System.currentTimeMillis(); vel[0]=0; root.animate().cancel(); return true;
                 case android.view.MotionEvent.ACTION_MOVE: {
                     if(sx[0]<0||done[0])return true;
                     float dx=Math.max(0,e.getRawX()-sx[0]);
-                    root.setTranslationX(dx*0.85f);
-                    root.setAlpha(Math.max(0.25f,1f-dx/Math.max(1f,frame.getWidth())*0.9f));
-                    unlock.setTranslationX(dx*0.25f);
+                    long nowMs=System.currentTimeMillis();
+                    if(nowMs>st[0]) vel[0]=(e.getRawX()-lastX[0])/Math.max(1f,(nowMs-st[0]))*1000f;
+                    lastX[0]=e.getRawX(); st[0]=nowMs;
+                    float k=dx/Math.max(1f,frame.getWidth());
+                    root.setTranslationX(dx*0.92f);
+                    root.setScaleX(1f-k*0.06f); root.setScaleY(1f-k*0.06f);
+                    root.setAlpha(Math.max(0.15f,1f-k*0.95f));
+                    unlock.setTranslationX(dx*0.35f);
                     return true;
                 }
                 case android.view.MotionEvent.ACTION_UP:
                 case android.view.MotionEvent.ACTION_CANCEL: {
                     float dx=sx[0]<0?0:e.getRawX()-sx[0];sx[0]=-1;
-                    if(dx>frame.getWidth()*0.32f&&!done[0]){
+                    if((dx>frame.getWidth()*0.28f||vel[0]>900f)&&!done[0]){
                         done[0]=true;
-                        root.animate().translationX(frame.getWidth()).alpha(0f).setDuration(260)
+                        root.animate().translationX(frame.getWidth()).alpha(0f).scaleX(0.94f).scaleY(0.94f).setDuration(300)
+                            .setInterpolator(new android.view.animation.DecelerateInterpolator(1.8f))
                             .withEndAction(this::unlockStep).start();
                     }else{
-                        root.animate().translationX(0).alpha(1f).setDuration(240)
-                            .setInterpolator(new android.view.animation.OvershootInterpolator(1.2f)).start();
-                        unlock.animate().translationX(0).setDuration(240).start();
+                        root.animate().translationX(0).alpha(1f).scaleX(1f).scaleY(1f).setDuration(340)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(0.9f)).start();
+                        unlock.animate().translationX(0).setDuration(340).start();
                     }
                     return true;
                 }
@@ -160,12 +178,19 @@ public class LockActivity extends Activity {
     }
     void unlockStep(){ dismissToSystem(); } // v15: original password directly
     void dismissToSystem(){
+        if(dismissing) return; dismissing=true;
         if(preview){finish();return;}
         try{
             KeyguardManager km=(KeyguardManager)getSystemService(KEYGUARD_SERVICE);
             if(km!=null)km.requestDismissKeyguard(this,new KeyguardManager.KeyguardDismissCallback(){
                 @Override public void onDismissSucceeded(){finish();}
-                @Override public void onDismissCancelled(){}
+                @Override public void onDismissCancelled(){
+                    // password cancelled: restore Mono lock fully (was left
+                    // translated/faded -> old screen showed through)
+                    dismissing=false;
+                    if(rootView!=null){ rootView.animate().cancel();
+                        rootView.setTranslationX(0); rootView.setAlpha(1f); rootView.setScaleX(1f); rootView.setScaleY(1f); }
+                }
                 @Override public void onDismissError(){finish();}
             }); else finish();
         }catch(Exception e){finish();}
@@ -198,7 +223,16 @@ public class LockActivity extends Activity {
                 case android.view.MotionEvent.ACTION_UP:
                 case android.view.MotionEvent.ACTION_CANCEL:
                     dragging=false;
-                    if(progress>0.62f){progress=1f;invalidate();postDelayed(()->{if(onUnlock!=null)onUnlock.run();},120);}
+                    if(progress>0.55f){
+                        final float from=progress;final long t0=System.currentTimeMillis();
+                        Runnable anim=new Runnable(){public void run(){
+                            float k=Math.min(1f,(System.currentTimeMillis()-t0)/220f);
+                            float e=1f-(float)Math.pow(1f-k,3);
+                            progress=from+(1f-from)*e;invalidate();
+                            if(k<1f)postDelayed(this,16);
+                            else if(onUnlock!=null)onUnlock.run();}};
+                        post(anim);
+                    }
                     else{ // spring back
                         final float from=progress;final long t0=System.currentTimeMillis();
                         Runnable anim=new Runnable(){public void run(){

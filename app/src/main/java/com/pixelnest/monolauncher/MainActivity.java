@@ -220,9 +220,9 @@ public class MainActivity extends Activity {
         mode = prefs.getInt("mode", 0);
         redTouch = prefs.getBoolean("redTouch", true);
         redIntensity = prefs.getInt("redIntensity", 35); // 0 normal Nothing, 1 command terminal
-        showRecent=prefs.getBoolean("showRecent",true); showDock=false; prefs.edit().putBoolean("showDock",false).apply(); // v17 dock removed
+        showRecent=false; prefs.edit().putBoolean("showRecent",false).apply(); showDock=false; // v22u: Recent removed prefs.edit().putBoolean("showDock",false).apply(); // v17 dock removed
         haptics=prefs.getBoolean("haptics",true); launchAnim=prefs.getBoolean("launchAnim",true);
-        sortMode=prefs.getInt("sortMode",0); //0 A-Z 1 most used 2 recent
+        sortMode=prefs.getInt("sortMode",0); if(sortMode>1)sortMode=0; //0 A-Z 1 most used (recent sort removed)
     }
     void save(String k, int v) { prefs.edit().putInt(k, v).apply(); }
     void saveB(String k, boolean v) { prefs.edit().putBoolean(k, v).apply(); }
@@ -259,6 +259,23 @@ public class MainActivity extends Activity {
         buildUi();
         loadApps();
         tick();
+        // v22u: opening Mono from the app drawer goes straight to All
+        // Customization; Home-button launch stays the launcher.
+        try {
+            java.util.Set<String> cats = getIntent()==null?null:getIntent().getCategories();
+            if (cats!=null && cats.contains(Intent.CATEGORY_LAUNCHER) && !cats.contains(Intent.CATEGORY_HOME)) {
+                handler.postDelayed(this::customize, 350);
+            }
+        } catch (Exception ignored) {}
+    }
+    @Override protected void onNewIntent(Intent intent) {
+        super.onNewIntent(intent); setIntent(intent);
+        try {
+            java.util.Set<String> cats = intent==null?null:intent.getCategories();
+            if (cats!=null && cats.contains(Intent.CATEGORY_LAUNCHER) && !cats.contains(Intent.CATEGORY_HOME)) {
+                handler.postDelayed(this::customize, 250);
+            }
+        } catch (Exception ignored) {}
     }
     @Override protected void onResume() {
         super.onResume();
@@ -565,7 +582,14 @@ public class MainActivity extends Activity {
             widget.addView(term);
         }
         widget.setVisibility(showWidget ? View.VISIBLE : View.GONE);
-        widget.setOnClickListener(v->{ long now=System.currentTimeMillis(); if(now-lastWidgetTap<350){ lastWidgetTap=0; toggleTorch(); } else lastWidgetTap=now; });
+        View.OnClickListener clockTap=v->{ long now=System.currentTimeMillis(); if(now-lastWidgetTap<350){ lastWidgetTap=0; toggleTorch(); } else lastWidgetTap=now; };
+        widget.setOnClickListener(clockTap);
+        if (dotClock!=null) dotClock.setOnClickListener(clockTap);
+        if (clock!=null) clock.setOnClickListener(clockTap);
+        widget.setOnTouchListener((v,e)->{
+            if(e.getActionMasked()==android.view.MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount()>=3){ takeScreenshot(); return true; }
+            return false;
+        });
         widget.setOnLongClickListener(v->{ customize(); return true; });
         root.addView(widget);
 
@@ -599,7 +623,9 @@ public class MainActivity extends Activity {
         HorizontalScrollView hsv = new HorizontalScrollView(this);
         hsv.setHorizontalScrollBarEnabled(false);
         LinearLayout actions = new LinearLayout(this);
-        actions.addView(chip("✦ CUSTOMIZE", v -> customize()));
+        actions.addView(chip("✦ ALL CUSTOMIZATION", v -> customize()));
+        actions.addView(chip("◎ SHOT", v -> takeScreenshot()));
+        actions.addView(chip(torchOn?"● TORCH ON":"○ TORCH", v -> { toggleTorch(); rebuild(); }));
         actions.addView(chip("> COMMAND", v -> { mode=1; save("mode",1); rebuild(); }));
         actions.addView(chip(editMode ? "✓ DONE EDIT" : "✥ EDIT LAYOUT", v -> { editMode=!editMode; rebuild(); if(editMode) Toast.makeText(this,"Drag anywhere · pinch = size+rotate · tap = sliders",Toast.LENGTH_LONG).show(); }));
         actions.addView(chip("SET DEFAULT", v -> setDefault()));
@@ -634,12 +660,7 @@ public class MainActivity extends Activity {
         pinnedBox.addView(pinnedRow);
         root.addView(pinnedBox);
 
-        recentBox = new LinearLayout(this); recentBox.setOrientation(LinearLayout.VERTICAL);
-        recentBox.setClipChildren(false); recentBox.setClipToPadding(false);
-        recentBox.addView(sectionTitle("RECENT · TOP"));
-        recentRow = new GridLayout(this); recentRow.setColumnCount(cols);
-        recentRow.setClipChildren(false); recentRow.setClipToPadding(false);
-        recentBox.addView(recentRow); root.addView(recentBox);
+        recentBox = null; recentRow = null; // v22u: Recent section removed
 
         folderBox = new LinearLayout(this); folderBox.setOrientation(LinearLayout.VERTICAL);
         folderBox.setClipChildren(false); folderBox.setClipToPadding(false);
@@ -664,7 +685,7 @@ public class MainActivity extends Activity {
         applyTransform(pinnedBox, "section:pinned");
         applyTransform(folderBox, "section:folders");
         applyTransform(allAppsBox, "section:allapps");
-        TextView foot = tv("Mono Launcher v21 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v22 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
@@ -758,6 +779,14 @@ public class MainActivity extends Activity {
         if(pk.contains(q)) return 3;
         return 4;
     }
+    void takeScreenshot() {
+        if (ClearService.instance != null && ClearService.instance.takeScreenshot()) {
+            Toast.makeText(this, "Screenshot নেওয়া হয়েছে", Toast.LENGTH_SHORT).show();
+        } else {
+            Toast.makeText(this, "Screenshot-এর জন্য Accessibility-তে Mono ON করুন", Toast.LENGTH_LONG).show();
+            overlaySetup();
+        }
+    }
     void toggleTorch() {
         try {
             CameraManager cm=(CameraManager)getSystemService(CAMERA_SERVICE);
@@ -804,7 +833,7 @@ public class MainActivity extends Activity {
 
     Bitmap iconBitmap(App a) { try {
         if (iconCache.size() > 400) iconCache.clear();
-        String key = a.pkg + "|v22|" + iconMode + "|" + accent() + "|" + (redTouch?redIntensity:0);
+        String key = a.pkg + "|v22u-redspeckle|" + iconMode + "|" + accent() + "|" + (redTouch?redIntensity:0);
         Bitmap cached = iconCache.get(key);
         if (cached != null) return cached;
         int size = dp(56);
@@ -828,8 +857,12 @@ public class MainActivity extends Activity {
                     int al = Color.alpha(px); if (al < 40) continue;
                     float lum = (0.299f*Color.red(px)+0.587f*Color.green(px)+0.114f*Color.blue(px)) / 255f;
                     float strength = (al/255f) * (0.18f + 0.82f*lum); if(strength<0.16f) continue;
-                    dotP.setColor(Color.argb(Math.round(45+210*strength), 255, 255, 255));
-                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(0.8f, step*0.36f*strength), dotP);
+                    // v22u: black/white dot icon with red speckles inside
+                    int hash = (a.pkg.hashCode() ^ (gx*73856093) ^ (gy*19349663)) & 0x7fffffff;
+                    boolean speckle = redTouch && (hash % 100) < Math.max(4, redIntensity/3);
+                    if (speckle) dotP.setColor(Color.argb(Math.round(120+135*strength), 255, 45, 32));
+                    else dotP.setColor(Color.argb(Math.round(45+210*strength), 255, 255, 255));
+                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(0.8f, step*(speckle?0.42f:0.36f)*strength), dotP);
                 }
                 tmp.recycle();
             } else {
@@ -838,13 +871,7 @@ public class MainActivity extends Activity {
                 d.setBounds(0, 0, size, size);
                 d.draw(c);
             }
-            if (redTouch && iconMode == 0) {
-                // v9 red touch on black-white icons (hacker vibe), intensity 0-100
-                Paint rp = new Paint();
-                rp.setColor(Color.argb(Math.round(redIntensity * 1.6f), 255, 32, 22));
-                rp.setXfermode(new android.graphics.PorterDuffXfermode(PorterDuff.Mode.SRC_ATOP));
-                c.drawRect(0, 0, size, size, rp);
-            }
+            // red is now speckles inside the dots (above), no full wash
         }
         iconCache.put(key, bmp);
         return bmp;
@@ -879,9 +906,16 @@ public class MainActivity extends Activity {
         }
         cell.setOnClickListener(v -> {
             if(haptics) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-            if(launchAnim && !editMode){ v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(70).withEndAction(()->{v.setScaleX(1f);v.setScaleY(1f);launch(a);}).start(); }
+            if(launchAnim && !editMode){ v.animate().scaleX(0.90f).scaleY(0.90f).translationY(dp(4)).alpha(0.65f).setDuration(110)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator())
+                .withEndAction(()->{v.setScaleX(1f);v.setScaleY(1f);v.setTranslationY(0);v.setAlpha(1f);launch(a);}).start(); }
             else launch(a);
         });
+        if (launchAnim && !editMode) { // v22u smooth sliding entrance
+            cell.setAlpha(0f); cell.setTranslationY(dp(14));
+            cell.post(() -> cell.animate().alpha(1f).translationY(0).setDuration(260)
+                .setInterpolator(new android.view.animation.DecelerateInterpolator(1.6f)).start());
+        }
         cell.setOnLongClickListener(v -> { menu(a); return true; });
         applyTransform(cell, "app:" + a.pkg);
         if (editMode) makeEditable(cell, "app:" + a.pkg, a.label);
@@ -1079,13 +1113,7 @@ public class MainActivity extends Activity {
         }
         if(!query.isEmpty()){ List<String> rp0=recentPkgs(); Collections.sort(shownApps,(x,y)->{int d=searchScore(x,query)-searchScore(y,query); if(d!=0)return d; int ix=rp0.indexOf(x.pkg),iy=rp0.indexOf(y.pkg); if(ix<0)ix=999; if(iy<0)iy=999; if(ix!=iy)return ix-iy; return launchCount(y.pkg)-launchCount(x.pkg);}); }
         else if(sortMode==1) Collections.sort(shownApps,(x,y)->launchCount(y.pkg)-launchCount(x.pkg));
-        else if(sortMode==2){ List<String> rp=recentPkgs(); Collections.sort(shownApps,(x,y)->{int ix=rp.indexOf(x.pkg),iy=rp.indexOf(y.pkg); if(ix<0)ix=999; if(iy<0)iy=999; return ix-iy;}); }
         firstSearchApp = shownApps.isEmpty()?null:shownApps.get(0);
-        int recentShown=0;
-        if(showRecent && query.isEmpty() && recentRow!=null){
-            for(String pkg:recentPkgs()){ App a=byPkg.get(pkg); if(a==null||hidden.contains(pkg))continue; recentRow.addView(appCell(a,true,0)); if(++recentShown>=cols*2)break; }
-        }
-        if(recentBox!=null) recentBox.setVisibility(recentShown>0?View.VISIBLE:View.GONE);
         pinnedBox.setVisibility(showPinned && pinShown > 0 ? View.VISIBLE : View.GONE);
         // v15: all apps in one serial compact grid, no ABCD sections/gaps
         GridLayout g = new GridLayout(this); g.setColumnCount(cols);
@@ -1251,17 +1279,17 @@ public class MainActivity extends Activity {
     void featureGuide() {
         String g =
         "★ MONO AMAZING FEATURES — কোথা থেকে কী use করবেন\n\n" +
-        "• RECENT TOP: search/use করা app RECENT-এর সবার উপরে উঠে আসবে (pinned-এর পরেই, 2 row)\n" +
+        "• Screenshot: ◎ SHOT chip, অথবা clock widget-এ তিন আঙুল tap, অথবা /shot command (Accessibility ON লাগবে)\n" +
         "• Volume: volume button → লম্বা vertical dot panel; হালকা press = 1%, ধরে রাখলে fast বাড়বে/কমবে\n" +
         "• Mode button: volume panel-এর উপরে একটাই button — tap করলেই NORMAL → VIBRATE → SILENT\n" +
         "• SETTINGS · ALL VOLUMES: volume panel-এর নিচে চাপলে Media/Ring/Alarm/Notification/Call\n" +
         "• Lock: কালো Nothing dot clock, নিচের লাল dot টেনে ডান দিকে নিলেই আসল password; notification card-ও দেখাবে\n" +
-        "• Torch: উপরের clock widget-এ double-tap\n" +
-        "• Customize: widget long-press, অথবা ✦ CUSTOMIZE chip\n" +
+        "• Torch: clock-এর উপর double-tap করলেই flashlight ON/OFF\n" +
+        "• All Customization: Mono app খুললেই সরাসরি customization, অথবা widget long-press / ✦ ALL CUSTOMIZATION chip\n" +
         "• MOTO CUSTOMIZATION: Customize-এর ভিতরে — Moto app, wallpaper, display, gestures, sound, lock settings সরাসরি খুলবে\n" +
         "• Hide / Rename / Pin app: app-এ long-press\n" +
-        "• Search: উপরের search bar, fuzzy + recent/most-used আগে, Enter = প্রথম result\n" +
-        "• Sort: Customize → Sort A-Z / Most used / Recent\n" +
+        "• Search: উপরের search bar, fuzzy + most-used আগে, Enter = প্রথম result\n" +
+        "• Sort: Customize → Sort A-Z / Most used\n" +
         "• Backup/Restore: Customize → Backup (copy) / Restore (clipboard)\n" +
         "• Edit layout: ✥ EDIT LAYOUT → drag anywhere / pinch size+rotate / tap sliders / stack\n" +
         "• Command mode: > COMMAND chip → /help, /open whatsapp, /folder games, /pin …\n" +
@@ -1301,7 +1329,7 @@ public class MainActivity extends Activity {
 
         LinearLayout rg = optRow(body, "? FEATURE GUIDE · কোথা থেকে কী USE করবেন");
         rg.addView(optChip("? GUIDE খুলুন — সব feature কোথায়", true, v -> featureGuide()));
-        TextView gnote = tv("Torch=widget double-tap · Hide/Rename/Pin=app long-press · Recent/Sort/Backup/Haptic=নিচে V18 section · Volume=volume button (ছোট curved dot, 1% step) · Modes=NORMAL/SILENT/VIBRATE · ALL VOLUMES=নিচে expand", 11, dim(), false);
+        TextView gnote = tv("Torch=clock double-tap · Screenshot=◎ SHOT chip / তিন আঙুল tap · Hide/Rename/Pin=app long-press · Sort/Backup/Haptic=নিচে section · Volume=volume button (ছোট curved dot, 1% step) · Modes=NORMAL/SILENT/VIBRATE · ALL VOLUMES=নিচে expand", 11, dim(), false);
         LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         gp.topMargin=dp(10); gnote.setLayoutParams(gp); body.addView(gnote);
         LinearLayout rMoto = optRow(body, "MOTO CUSTOMIZATION · PHONE SETTINGS");
@@ -1516,12 +1544,13 @@ public class MainActivity extends Activity {
         TextView bnote=tv("Battery saver ON thakle rain animation bondho, clock 1 minute por por update, app rescan 5 minute, overlay polling nei (event-driven).",11,dim(),false);
         LinearLayout.LayoutParams bnp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         bnp.topMargin=dp(12); bnote.setLayoutParams(bnp); body.addView(bnote);
-        LinearLayout rv16 = optRow(body, "V18 · RECENT / SORT / BACKUP / HAPTIC");
-        rv16.addView(optChip("Recent row " + (showRecent?"ON":"OFF"), showRecent, v->{showRecent=!showRecent;saveB("showRecent",showRecent);refresh.run();}));
+        LinearLayout rv16 = optRow(body, "SORT / BACKUP / HAPTIC / GESTURES");
+        rv16.addView(optChip("◎ Screenshot now", false, v->{if(holder[0]!=null)holder[0].dismiss(); takeScreenshot();}));
+        rv16.addView(optChip("Torch ON/OFF (clock double-tap)", torchOn, v->toggleTorch()));
         rv16.addView(optChip("Haptic " + (haptics?"ON":"OFF"), haptics, v->{haptics=!haptics;saveB("haptics",haptics);refresh.run();}));
         rv16.addView(optChip("Launch animation " + (launchAnim?"ON":"OFF"), launchAnim, v->{launchAnim=!launchAnim;saveB("launchAnim",launchAnim);refresh.run();}));
-        String[] sortNames={"Sort A-Z","Sort most used","Sort recent"};
-        for(int i=0;i<3;i++){final int idx=i; rv16.addView(optChip(sortNames[i],sortMode==idx,v->{sortMode=idx;save("sortMode",idx);refresh.run();}));}
+        String[] sortNames={"Sort A-Z","Sort most used"};
+        for(int i=0;i<2;i++){final int idx=i; rv16.addView(optChip(sortNames[i],sortMode==idx,v->{sortMode=idx;save("sortMode",idx);refresh.run();}));}
         rv16.addView(optChip("Unhide all apps ("+hiddenApps().size()+")", false, v->{prefs.edit().remove("hiddenApps").apply();refresh.run();}));
         rv16.addView(optChip("Backup settings (copy)", false, v->backupSettings()));
         rv16.addView(optChip("Restore settings (clipboard)", false, v->{if(holder[0]!=null)holder[0].dismiss();restoreSettings();}));
@@ -1542,7 +1571,7 @@ public class MainActivity extends Activity {
             rh2.addView(optChip(dens[i], hackerDensity == i, v -> { hackerDensity = idx; save("hackerDensity", idx); refresh.run(); })); }
 
         holder[0] = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("✦ Customize Mono").setView(sv)
+                .setTitle("✦ All Customization · Mono").setView(sv)
                 .setPositiveButton("Done", null).show();
     }
     void refreshOverlayService() {
@@ -1905,6 +1934,8 @@ public class MainActivity extends Activity {
             case "normal": mode=0;save("mode",0);rebuild(); break;
             case "edit": mode=0;save("mode",0);editMode=true;rebuild(); break;
             case "customize": customize(); break;
+            case "shot": case "screenshot": takeScreenshot(); break;
+            case "torch": toggleTorch(); break;
             case "clear": if(cmdOut!=null)cmdOut.setText(""); break;
             case "clearall": cmdPrint("Clear All removed"); break;
             case "red": {
