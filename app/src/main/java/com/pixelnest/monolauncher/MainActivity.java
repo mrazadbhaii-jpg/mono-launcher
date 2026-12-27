@@ -905,7 +905,7 @@ public class MainActivity extends Activity {
                 int[] edge = {2, src/4, src/2, (3*src)/4, src-3};
                 for (int e : edge) {
                     int[] pts = {tmp.getPixel(e,2), tmp.getPixel(e,src-3), tmp.getPixel(2,e), tmp.getPixel(src-3,e)};
-                    for (int px : pts) { int a=Color.alpha(px); if(a>200){bgR+=Color.red(px);bgG+=Color.green(px);bgB+=Color.blue(px);bgA+=a;bgN++;} }
+                    for (int px : pts) { int av=Color.alpha(px); if(av>200){bgR+=Color.red(px);bgG+=Color.green(px);bgB+=Color.blue(px);bgA+=av;bgN++;} }
                 }
                 boolean hasBg = bgN >= 8;
                 float bgr = hasBg ? bgR/(float)bgN : 0, bgg = hasBg ? bgG/(float)bgN : 0, bgb = hasBg ? bgB/(float)bgN : 0;
@@ -920,7 +920,7 @@ public class MainActivity extends Activity {
                     int y0=(int)(gy*cell), y1=Math.max(y0+1,(int)((gy+1)*cell));
                     for (int y=y0;y<y1;y+=2) for (int x=x0;x<x1;x+=2) {
                         int px=tmp.getPixel(Math.min(src-1,x),Math.min(src-1,y));
-                        int a=Color.alpha(px); aSum+=a; r+=(long)Color.red(px)*a; g+=(long)Color.green(px)*a; b+=(long)Color.blue(px)*a; n++;
+                        int av=Color.alpha(px); aSum+=av; r+=(long)Color.red(px)*av; g+=(long)Color.green(px)*av; b+=(long)Color.blue(px)*av; n++;
                     }
                     if (n==0) continue;
                     float alpha = aSum/(255f*n); if (alpha < 0.08f) continue;
