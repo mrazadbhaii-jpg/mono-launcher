@@ -196,7 +196,7 @@ public class OverlayService extends Service {
         removeView(edgeHandle); edgeHandle = null;
         if (!pref("overlayEnabled", false) || !pref("overlayShutter", true)) return;
         if (!Settings.canDrawOverlays(this)) return;
-        TextView handle = tv(themed(), "●", 7, Color.argb(160,255,45,32), true);
+        TextView handle = tv(themed(), "●", 7, Color.argb(120,255,45,32), true);
         handle.setGravity(Gravity.CENTER);
         handle.setBackgroundColor(Color.TRANSPARENT);
         final float[] startY = {-1};
@@ -204,13 +204,16 @@ public class OverlayService extends Service {
         handle.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_DOWN) { startY[0] = e.getRawY(); fired[0] = false; return true; }
             if (e.getAction() == MotionEvent.ACTION_MOVE && !fired[0] && startY[0] >= 0
-                    && e.getRawY() - startY[0] > dp(26)) {
+                    && e.getRawY() - startY[0] > dp(14)) {
                 fired[0] = true; showShutter(); return true;
             }
             return true; // consume: system shade does not open, Mono shutter does
         });
+        // v10: taller top strip so the swipe lands on Mono before the system
+        // shade gets it. Trade-off: status-bar icon taps in this strip are
+        // consumed; Customize -> Top shutter OFF removes it.
         WindowManager.LayoutParams lp = overlayParams(
-                WindowManager.LayoutParams.MATCH_PARENT, dp(30), Gravity.TOP | Gravity.START);
+                WindowManager.LayoutParams.MATCH_PARENT, dp(52), Gravity.TOP | Gravity.START);
         lp.x = 0; lp.y = 0;
         try { wm.addView(handle, lp); edgeHandle = handle; } catch (Exception ignored) {}
     }
@@ -239,10 +242,14 @@ public class OverlayService extends Service {
         });
 
         LinearLayout head = new LinearLayout(c); head.setGravity(Gravity.CENTER_VERTICAL);
-        TextView clock = tv(c, new SimpleDateFormat("h:mm a", Locale.ENGLISH).format(new Date()), 34, Color.WHITE, true);
-        clock.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD));
-        clock.setLetterSpacing(0.1f);
-        head.addView(clock);
+        DotClockView clock = new DotClockView(c);
+        clock.setTime(new SimpleDateFormat("h:mm", Locale.ENGLISH).format(new Date()));
+        head.addView(clock, new LinearLayout.LayoutParams(dp(190), ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView ampm = tv(c, new SimpleDateFormat("a", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH), 13, accent(), true);
+        ampm.setLetterSpacing(0.3f);
+        LinearLayout.LayoutParams aplp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        aplp.setMargins(dp(10), 0, 0, 0); ampm.setLayoutParams(aplp);
+        head.addView(ampm);
         View dot = new View(c);
         dot.setBackground(box(accent(), 0, 6));
         LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(9), dp(9));
@@ -283,24 +290,35 @@ public class OverlayService extends Service {
         }));
         body.addView(g);
 
-        body.addView(sliderTitle(c, "BRIGHTNESS"));
+        final TextView brightTitle = sliderTitle(c, "BRIGHTNESS");
+        body.addView(brightTitle);
         SeekBar bright = new SeekBar(c); bright.setMax(255);
         try { bright.setProgress(Settings.System.getInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, 128)); } catch (Exception ignored) {}
+        brightTitle.setText("BRIGHTNESS  " + Math.round(bright.getProgress() * 100f / 255f) + "%"
+                + (Settings.System.canWrite(this) ? "" : "  ·  tap slider = allow"));
         bright.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int prog, boolean user) {
+                brightTitle.setText("BRIGHTNESS  " + Math.round(prog * 100f / 255f) + "%");
                 if (!user) return;
                 if (Settings.System.canWrite(OverlayService.this)) {
                     Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS_MODE, Settings.System.SCREEN_BRIGHTNESS_MODE_MANUAL);
                     Settings.System.putInt(getContentResolver(), Settings.System.SCREEN_BRIGHTNESS, Math.max(10, prog));
+                } else if (shutterView != null) {
+                    // No write permission yet: still change this window's brightness
+                    // live so the slider visibly works, permission makes it system-wide.
+                    try {
+                        WindowManager.LayoutParams lp = (WindowManager.LayoutParams) shutterView.getLayoutParams();
+                        lp.screenBrightness = Math.max(0.05f, prog / 255f);
+                        wm.updateViewLayout(shutterView, lp);
+                    } catch (Exception ignored) {}
                 }
             }
-            public void onStartTrackingTouch(SeekBar s) {
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {
                 if (!Settings.System.canWrite(OverlayService.this)) {
-                    Toast.makeText(OverlayService.this, "Brightness permission একবার দিন", Toast.LENGTH_LONG).show();
-                    openSettings(Settings.ACTION_MANAGE_WRITE_SETTINGS, true);
+                    Toast.makeText(OverlayService.this, "System brightness-এর জন্য একবার Allow করুন: Customize → Overlay setup → Brightness", Toast.LENGTH_LONG).show();
                 }
             }
-            public void onStopTrackingTouch(SeekBar s) {}
         });
         body.addView(bright);
 
@@ -654,8 +672,8 @@ public class OverlayService extends Service {
             for(int i=0;i<text.length();i++){String[] pat=pattern(text.charAt(i));
                 for(int row=0;row<7;row++)for(int col=0;col<5;col++){
                     boolean lit=pat[row].charAt(col)=='1';
-                    p.setColor(lit?(text.charAt(i)==':'?accent():Color.WHITE):Color.rgb(42,42,42));
-                    c.drawCircle((i*6+col)*spacing+spacing/2f,row*spacing+spacing/2f,lit?spacing*0.34f:spacing*0.16f,p);
+                    p.setColor(lit?(text.charAt(i)==':'?accent():Color.WHITE):Color.rgb(34,34,34));
+                    c.drawCircle((i*6+col)*spacing+spacing/2f,row*spacing+spacing/2f,lit?spacing*0.38f:spacing*0.13f,p);
                 }}
         }
     }

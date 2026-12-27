@@ -24,6 +24,7 @@ public class ClearService extends AccessibilityService {
     WindowManager wm;
     boolean overlayShown = false;
     long recentsAt = 0;
+    long shadeAt = 0;
 
     @Override protected void onServiceConnected() {
         instance = this;
@@ -69,6 +70,29 @@ public class ClearService extends AccessibilityService {
             String pkg = pkgCs == null ? "" : pkgCs.toString();
             CharSequence clsCs = event.getClassName();
             String cls = clsCs == null ? "" : clsCs.toString().toLowerCase(Locale.ENGLISH);
+            // v10: if the system notification shade still wins the top swipe,
+            // close it and open Mono shutter instead (user-toggleable).
+            try {
+                android.content.SharedPreferences pr = getSharedPreferences("mono", MODE_PRIVATE);
+                boolean shade = pkg.contains("systemui")
+                        && (cls.contains("notificationshade") || cls.contains("shade")
+                            || cls.contains("statusbar") || cls.contains("quicksettings")
+                            || cls.contains("notificationpanel"))
+                        && !cls.contains("recents") && !cls.contains("overview");
+                if (shade && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                        && pr.getBoolean("overlayEnabled", false)
+                        && pr.getBoolean("overlayShutter", true)
+                        && pr.getBoolean("overlayInterceptShade", true)
+                        && Settings.canDrawOverlays(this)
+                        && System.currentTimeMillis() - shadeAt > 1800) {
+                    shadeAt = System.currentTimeMillis();
+                    performGlobalAction(GLOBAL_ACTION_BACK);
+                    if (OverlayService.instance == null) OverlayService.start(this);
+                    handler.postDelayed(() -> {
+                        if (OverlayService.instance != null) OverlayService.instance.showShutter();
+                    }, 320);
+                }
+            } catch (Exception ignored) {}
             boolean recents = cls.contains("recents") || cls.contains("overview")
                     || (pkg.contains("systemui") && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED);
             if (recents && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) {

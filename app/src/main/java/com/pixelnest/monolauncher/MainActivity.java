@@ -99,7 +99,8 @@ public class MainActivity extends Activity {
     SharedPreferences prefs;
     LinearLayout root, pinnedBox, folderBox, autoBox;
     GridLayout grid, folderGrid, autoGrid, pinnedRow;
-    TextView clock, dateTv, countTv, batteryTv;
+    TextView clock, dateTv, batteryTv;
+    View countTv; DotTextView countDot;
     EditText search;
     List<App> apps = new ArrayList<>();
     Map<String, App> byPkg = new HashMap<>();
@@ -190,10 +191,35 @@ public class MainActivity extends Activity {
     void save(String k, int v) { prefs.edit().putInt(k, v).apply(); }
     void saveB(String k, boolean v) { prefs.edit().putBoolean(k, v).apply(); }
 
+    // v10 migration: v9 section transforms clipped titles (":OLDERS") and small
+    // accidental rotations left pinned apps tilted in normal mode. Clear section
+    // transforms once and snap near-zero rotation/bend to exactly 0.
+    void migrateV10() {
+        if (prefs.getInt("layoutV10", 0) == 1) return;
+        try {
+            JSONObject o = transforms();
+            java.util.List<String> keys = new ArrayList<>();
+            java.util.Iterator<String> it = o.keys();
+            while (it.hasNext()) keys.add(it.next());
+            for (String k : keys) {
+                if (k.startsWith("section:")) { o.remove(k); continue; }
+                JSONArray a = o.optJSONArray(k);
+                if (a != null && a.length() >= 6) {
+                    if (Math.abs(a.optDouble(4)) < 4) a.put(4, 0);
+                    if (Math.abs(a.optDouble(5)) < 4) a.put(5, 0);
+                }
+            }
+            prefs.edit().putString("transforms", o.toString()).putInt("layoutV10", 1).apply();
+        } catch (Exception e) {
+            prefs.edit().putInt("layoutV10", 1).apply();
+        }
+    }
+
     @Override protected void onCreate(Bundle b) {
         super.onCreate(b);
         prefs = getSharedPreferences("mono", MODE_PRIVATE);
         loadPrefs();
+        migrateV10();
         buildUi();
         loadApps();
         tick();
@@ -312,12 +338,23 @@ public class MainActivity extends Activity {
         p.setMargins(0, 0, dp(8), 0); t.setLayoutParams(p);
         return t;
     }
-    TextView sectionTitle(String s) {
-        TextView t = tv(theme == 1 ? "// " + s : (theme == 0 ? s + "  ●" : s), 11, dim(), true);
-        t.setLetterSpacing(0.25f);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        p.topMargin = dp(28); p.bottomMargin = dp(12); t.setLayoutParams(p);
-        return t;
+    // v10: section titles in real dot-matrix (Ndot-like), full width, never clipped
+    View sectionTitle(String s) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setClipChildren(false); row.setClipToPadding(false);
+        row.setPadding(dp(2), 0, dp(2), 0);
+        DotTextView t = new DotTextView(this, theme == 1 ? "// " + s : s, dim(), dp(13), false);
+        row.addView(t, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        View dot = new View(this);
+        dot.setBackground(box(accent(), 0, 6));
+        LinearLayout.LayoutParams dlp = new LinearLayout.LayoutParams(dp(7), dp(7));
+        dlp.setMargins(dp(8), 0, 0, 0); dot.setLayoutParams(dlp);
+        row.addView(dot);
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        p.topMargin = dp(28); p.bottomMargin = dp(12); row.setLayoutParams(p);
+        return row;
     }
 
     Bitmap currentWallpaper() {
@@ -420,15 +457,16 @@ public class MainActivity extends Activity {
         }
         ScrollView scroll = new ScrollView(this);
         scroll.setFillViewport(true);
+        scroll.setClipChildren(false); scroll.setClipToPadding(false);
         root = new LinearLayout(this);
+        root.setClipChildren(false); root.setClipToPadding(false);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(dp(20), dp(30), dp(20), dp(30));
         scroll.addView(root);
         frame.addView(scroll, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
 
         LinearLayout top = new LinearLayout(this); top.setGravity(Gravity.CENTER_VERTICAL);
-        TextView brand = tv(theme == 1 ? ">_ MONO" : "MONO", 15, fg(), true);
-        brand.setLetterSpacing(0.3f);
+        DotTextView brand = new DotTextView(this, theme == 1 ? "> MONO" : "MONO", fg(), dp(17), false);
         top.addView(brand);
         View dot = new View(this);
         dot.setBackground(box(accent(), 0, 6));
@@ -470,7 +508,7 @@ public class MainActivity extends Activity {
         clock.setVisibility(showClock && clockStyle != 0 ? View.VISIBLE : View.GONE);
         // v9: REAL dot-matrix clock — every digit drawn as dots, Nothing OS style
         dotClock = new DotClockView(this);
-        dotClock.setColors(fg(), theme == 3 ? Color.rgb(225,225,225) : Color.rgb(42,42,42), accent());
+        dotClock.setColors(fg(), theme == 3 ? Color.rgb(232,232,232) : Color.rgb(34,34,34), accent());
         dotClock.setVisibility(showClock && clockStyle == 0 ? View.VISIBLE : View.GONE);
         LinearLayout.LayoutParams dcp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         dcp.topMargin = dp(8); dcp.bottomMargin = dp(6); dotClock.setLayoutParams(dcp);
@@ -531,7 +569,7 @@ public class MainActivity extends Activity {
         LinearLayout actions = new LinearLayout(this);
         actions.addView(chip("✦ CUSTOMIZE", v -> customize()));
         actions.addView(chip("> COMMAND", v -> { mode=1; save("mode",1); rebuild(); }));
-        actions.addView(chip(editMode ? "✓ DONE EDIT" : "✥ EDIT LAYOUT", v -> { editMode=!editMode; rebuild(); if(editMode) Toast.makeText(this,"Edit: drag item, tap item = size/rotate/bend",Toast.LENGTH_LONG).show(); }));
+        actions.addView(chip(editMode ? "✓ DONE EDIT" : "✥ EDIT LAYOUT", v -> { editMode=!editMode; rebuild(); if(editMode) Toast.makeText(this,"Drag anywhere · pinch = size+rotate · tap = sliders",Toast.LENGTH_LONG).show(); }));
         if (showControl) actions.addView(chip("◉ CONTROL", v -> controlPanel()));
         actions.addView(chip("CLEAR ALL", v -> clearAll()));
         actions.addView(chip("SET DEFAULT", v -> setDefault()));
@@ -541,7 +579,7 @@ public class MainActivity extends Activity {
         ap.topMargin = dp(14); hsv.setLayoutParams(ap);
         root.addView(hsv);
         if (editMode) {
-            TextView eb = tv("EDIT LAYOUT ●  DRAG = MOVE · TAP = SIZE / HEIGHT / ROTATE / BEND", 10, accent(), true);
+            TextView eb = tv("EDIT ● DRAG ANYWHERE · PINCH SIZE+ROTATE · TAP SLIDERS · STACK OK", 10, accent(), true);
             eb.setLetterSpacing(0.15f);
             LinearLayout.LayoutParams ebp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             ebp.topMargin = dp(16); eb.setLayoutParams(ebp); root.addView(eb);
@@ -559,14 +597,18 @@ public class MainActivity extends Activity {
 
         // v7: ONLY pinned apps on top; folders below pinned
         pinnedBox = new LinearLayout(this); pinnedBox.setOrientation(LinearLayout.VERTICAL);
+        pinnedBox.setClipChildren(false); pinnedBox.setClipToPadding(false);
         pinnedBox.addView(sectionTitle("PINNED"));
         pinnedRow = new GridLayout(this); pinnedRow.setColumnCount(cols);
+        pinnedRow.setClipChildren(false); pinnedRow.setClipToPadding(false);
         pinnedBox.addView(pinnedRow);
         root.addView(pinnedBox);
 
         folderBox = new LinearLayout(this); folderBox.setOrientation(LinearLayout.VERTICAL);
+        folderBox.setClipChildren(false); folderBox.setClipToPadding(false);
         folderBox.addView(sectionTitle("FOLDERS"));
         folderGrid = new GridLayout(this); folderGrid.setColumnCount(4); // v8: Social Chat Media Games in one row (Study removed)
+        folderGrid.setClipChildren(false); folderGrid.setClipToPadding(false);
         folderBox.addView(folderGrid);
         root.addView(folderBox);
 
@@ -574,14 +616,16 @@ public class MainActivity extends Activity {
         autoBox = folderBox; autoGrid = folderGrid;
 
         countTv = sectionTitle("ALL APPS");
+        countDot = (DotTextView) ((LinearLayout) countTv).getChildAt(0);
         root.addView(countTv);
         grid = new GridLayout(this); grid.setColumnCount(cols);
+        grid.setClipChildren(false); grid.setClipToPadding(false);
         root.addView(grid);
 
         applyTransform(pinnedBox, "section:pinned");
         applyTransform(folderBox, "section:folders");
         applyTransform(grid, "section:allapps");
-        TextView foot = tv("Mono Launcher v9 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v10 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
@@ -679,12 +723,10 @@ public class MainActivity extends Activity {
         iconBox.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         cell.addView(iconBox);
         if (showLabels) {
-            TextView label = tv(a.label.toUpperCase(Locale.ENGLISH), 10, fg(), true);
-            label.setLetterSpacing(0.08f);
-            label.setGravity(Gravity.CENTER); label.setMaxLines(1);
-            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            // v10: every app name in Nothing dot-matrix font, centered, fits cell
+            DotTextView label = new DotTextView(this, a.label.toUpperCase(Locale.ENGLISH), fg(), dp(12), true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(7); label.setLayoutParams(lp);
+            lp.topMargin = dp(8); label.setLayoutParams(lp);
             cell.addView(label);
         }
         cell.setOnClickListener(v -> launch(a));
@@ -763,12 +805,9 @@ public class MainActivity extends Activity {
         }
         cell.addView(boxF);
         if (showLabels) {
-            TextView label = tv(f.name.toUpperCase(Locale.ENGLISH), 10, fg(), true);
-            label.setLetterSpacing(0.12f);
-            label.setGravity(Gravity.CENTER); label.setMaxLines(1);
-            label.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            DotTextView label = new DotTextView(this, f.name.toUpperCase(Locale.ENGLISH), fg(), dp(12), true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(5); label.setLayoutParams(lp);
+            lp.topMargin = dp(6); label.setLayoutParams(lp);
             cell.addView(label);
         }
         cell.setOnClickListener(v -> openFolder(f));
@@ -811,10 +850,12 @@ public class MainActivity extends Activity {
                 .setTitle(f.name).setView(sv).setNegativeButton("Close", null).show();
     }
     void folderMenu(Folder f) {
-        String[] items = {"Rename folder", "Delete folder"};
+        String[] items = {"✥ Edit this folder (move/rotate/size)", "Rename folder", "Delete folder"};
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle(f.name).setItems(items, (d, w) -> {
-                    if (w == 0) {
+                    if (w == 0) { editMode = true; rebuild();
+                        Toast.makeText(this, "Drag " + f.name + " folder anywhere · pinch = size/rotate · tap = sliders", Toast.LENGTH_LONG).show();
+                    } else if (w == 1) {
                         EditText et = new EditText(this); et.setText(f.name); et.setSelection(f.name.length());
                         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                                 .setTitle("Rename folder").setView(et)
@@ -877,7 +918,7 @@ public class MainActivity extends Activity {
         }
         pinnedBox.setVisibility(showPinned && pinShown > 0 ? View.VISIBLE : View.GONE);
         renderAutoFolders();
-        countTv.setText((theme == 1 ? "// ALL_APPS " : "ALL APPS  ") + shown);
+        if (countDot != null) countDot.setText((theme == 1 ? "// ALL APPS " : "ALL APPS ") + shown);
     }
 
 
@@ -924,7 +965,17 @@ public class MainActivity extends Activity {
             Folder cellF = new Folder(); cellF.name = f.name; cellF.pkgs = f.pkgs;
             View cell = folderCell(cellF);
             cell.setOnClickListener(v -> openFolder(cellF));
-            cell.setOnLongClickListener(v -> { Toast.makeText(this, f.name + ": " + f.pkgs.size() + " apps (auto)", Toast.LENGTH_SHORT).show(); return true; });
+            cell.setOnLongClickListener(v -> {
+                if (editMode) return false;
+                new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+                    .setTitle(f.name + " · " + f.pkgs.size() + " apps")
+                    .setItems(new String[]{"✥ Edit this folder (move/rotate/size)", "Open folder"}, (d, w) -> {
+                        if (w == 0) { editMode = true; rebuild();
+                            Toast.makeText(this, "Drag " + f.name + " folder anywhere · pinch = size/rotate · tap = sliders", Toast.LENGTH_LONG).show(); }
+                        else openFolder(cellF);
+                    }).show();
+                return true;
+            });
             folderGrid.addView(cell); shownCats++;
         }
         for (Folder f : folders()) folderGrid.addView(folderCell(f)); // own new folders same place, after the 4
@@ -1052,7 +1103,7 @@ public class MainActivity extends Activity {
 
     void menu(App a) {
         boolean isPinned = pinned().contains(a.pkg);
-        String[] items = {isPinned ? "Unpin" : "Pin to top", "Add to folder", "App info", "Uninstall"};
+        String[] items = {isPinned ? "Unpin" : "Pin to top", "Add to folder", "✥ Edit this app (move/rotate/size)", "App info", "Uninstall"};
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle(a.label).setItems(items, (d, w) -> {
                     if (w == 0) {
@@ -1060,7 +1111,9 @@ public class MainActivity extends Activity {
                         if (isPinned) p.remove(a.pkg); else p.add(a.pkg);
                         prefs.edit().putStringSet("pinned", p).apply(); render();
                     } else if (w == 1) addToFolder(a);
-                    else if (w == 2) startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.pkg)));
+                    else if (w == 2) { editMode = true; rebuild();
+                        Toast.makeText(this, "Drag " + a.label + " anywhere · pinch = size/rotate · tap = sliders", Toast.LENGTH_LONG).show(); }
+                    else if (w == 3) startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.pkg)));
                     else startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + a.pkg)));
                 }).show();
     }
@@ -1230,7 +1283,7 @@ public class MainActivity extends Activity {
             rc.addView(optChip(clockStyles[i], clockStyle == idx, v -> { clockStyle = idx; save("clockStyle", idx); refresh.run(); })); }
         rc.addView(optChip("Seconds " + (clockSeconds ? "ON" : "OFF"), clockSeconds, v -> { clockSeconds = !clockSeconds; saveB("clockSeconds", clockSeconds); refresh.run(); }));
         rc.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
-        TextView note = tv("v9: Play Store launcher-gulo overlay + accessibility permission niye upor theke nama shutter, volume bar ar lock screen bodlay — Mono-o ekhon shei route-ei kore. Niche OVERLAY SHUTTER / VOLUME / LOCK section theke ON korun, 2ta permission ekbar din. System PIN/fingerprint bypass hobe na, swipe up korle asol lock khulbe.", 11, dim(), false);
+        TextView note = tv("v10: Play Store launcher-gulo overlay + accessibility permission niye upor theke nama shutter, volume bar ar lock screen bodlay — Mono-o ekhon shei route-ei kore. Niche OVERLAY SHUTTER / VOLUME / LOCK section theke ON korun, 2ta permission ekbar din. System PIN/fingerprint bypass hobe na, swipe up korle asol lock khulbe.", 11, dim(), false);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         np.topMargin = dp(16); note.setLayoutParams(np); body.addView(note);
 
@@ -1249,7 +1302,7 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 3; i++) { final int sz = folderSizes[i];
             rf2.addView(optChip(folderSizeNames[i], folderSizePref == sz, v -> { folderSizePref = sz; save("folderSize", sz); refresh.run(); })); }
 
-        LinearLayout ro = optRow(body, "OVERLAY: SHUTTER / VOLUME / LOCK (v9)");
+        LinearLayout ro = optRow(body, "OVERLAY: SHUTTER / VOLUME / LOCK (v10)");
         ro.addView(optChip("Overlay " + (overlayEnabled ? "ON" : "OFF"), overlayEnabled, v -> {
             if (!overlayEnabled && !Settings.canDrawOverlays(this)) {
                 if (holder[0] != null) holder[0].dismiss();
@@ -1270,6 +1323,10 @@ public class MainActivity extends Activity {
         ro.addView(optChip("Lock screen " + (overlayLock ? "ON" : "OFF"), overlayLock, v -> {
             overlayLock = !overlayLock; saveB("overlayLock", overlayLock);
             refreshOverlayService(); refresh.run();
+        }));
+        boolean interceptShade = prefs.getBoolean("overlayInterceptShade", true);
+        ro.addView(optChip("Block system shade " + (interceptShade ? "ON" : "OFF"), interceptShade, v -> {
+            prefs.edit().putBoolean("overlayInterceptShade", !interceptShade).apply(); refresh.run();
         }));
         LinearLayout ro2 = optRow(body, "OVERLAY SETUP & PREVIEW");
         ro2.addView(optChip("Setup permissions", Settings.canDrawOverlays(this) && ClearService.instance != null,
@@ -1348,6 +1405,14 @@ public class MainActivity extends Activity {
             prefs.edit().putBoolean("pendingOverlaySetup", true).apply();
             if (holder[0] != null) holder[0].dismiss();
             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
+            catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+        }));
+        boolean brightPerm = Settings.System.canWrite(this);
+        LinearLayout rb = optRow(body, "BRIGHTNESS PERMISSION  " + (brightPerm ? "ON ✓" : "OFF ✕"));
+        rb.addView(optChip(brightPerm ? "✓ Brightness allowed" : "Allow brightness control", brightPerm, v -> {
+            prefs.edit().putBoolean("pendingOverlaySetup", true).apply();
+            if (holder[0] != null) holder[0].dismiss();
+            try { startActivity(new Intent(Settings.ACTION_MANAGE_WRITE_SETTINGS, Uri.parse("package:" + getPackageName()))); }
             catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
         }));
         LinearLayout r3 = optRow(body, "3 · TURN ON + TEST");
@@ -1462,10 +1527,10 @@ public class MainActivity extends Activity {
         try { return new JSONObject(prefs.getString("transforms", "{}")); } catch (Exception e) { return new JSONObject(); }
     }
     float[] transformOf(String key) {
-        float[] d = {0,0,1,1,0,0};
+        float[] d = {0,0,1,1,0,0,0}; // x,y,scale,height,rotate,bend,z(stack order)
         try {
             JSONArray a = transforms().optJSONArray(key);
-            if (a != null) for (int i=0;i<Math.min(6,a.length());i++) d[i]=(float)a.optDouble(i,d[i]);
+            if (a != null) for (int i=0;i<Math.min(7,a.length());i++) d[i]=(float)a.optDouble(i,d[i]);
         } catch (Exception ignored) {}
         return d;
     }
@@ -1483,6 +1548,8 @@ public class MainActivity extends Activity {
         v.setTranslationX(dp(Math.round(t[0]))); v.setTranslationY(dp(Math.round(t[1])));
         v.setScaleX(t[2]); v.setScaleY(t[2]*t[3]);
         v.setRotation(t[4]); v.setRotationY(t[5]); v.setCameraDistance(dp(900));
+        v.setElevation(dp(Math.round(Math.max(0, Math.min(40, t[6])))));
+        v.setTranslationZ(dp(Math.round(Math.max(0, Math.min(40, t[6])))));
     }
     void resetLayout() {
         prefs.edit().remove("transforms").apply();
@@ -1490,26 +1557,61 @@ public class MainActivity extends Activity {
         rebuild();
     }
     void makeEditable(View v, String key, String label) {
-        v.setBackground(box(Color.argb(28,255,45,32), accent(), 16));
-        final float[] down = new float[4]; final boolean[] moved = {false};
+        v.setBackground(box(Color.argb(34,255,45,32), accent(), 16));
+        final float[] st = new float[10]; // downX,downY,startTx,startTy,pinchDist,startScale,pinchAngle,startRot,lastX,lastY
+        final boolean[] moved = {false};
+        final boolean[] pinching = {false};
         v.setOnTouchListener((view, e) -> {
-            if (e.getAction() == android.view.MotionEvent.ACTION_DOWN) {
-                down[0]=e.getRawX(); down[1]=e.getRawY();
-                float[] t=transformOf(key); down[2]=t[0]; down[3]=t[1]; moved[0]=false;
-                view.getParent().requestDisallowInterceptTouchEvent(true);
+            int action = e.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                st[0]=e.getRawX(); st[1]=e.getRawY(); st[8]=e.getRawX(); st[9]=e.getRawY();
+                float[] t=transformOf(key); st[2]=t[0]; st[3]=t[1]; moved[0]=false; pinching[0]=false;
+                view.bringToFront();
+                if (view.getParent() != null) view.getParent().requestDisallowInterceptTouchEvent(true);
                 return true;
-            } else if (e.getAction() == android.view.MotionEvent.ACTION_MOVE) {
-                float dx=(e.getRawX()-down[0])/getResources().getDisplayMetrics().density;
-                float dy=(e.getRawY()-down[1])/getResources().getDisplayMetrics().density;
-                if (Math.abs(dx)+Math.abs(dy) > 6) moved[0]=true;
-                if (moved[0]) {
-                    float[] t=transformOf(key); t[0]=down[2]+dx; t[1]=down[3]+dy;
+            } else if (action == android.view.MotionEvent.ACTION_POINTER_DOWN && e.getPointerCount() >= 2) {
+                pinching[0]=true; moved[0]=true;
+                float dx=e.getX(1)-e.getX(0), dy=e.getY(1)-e.getY(0);
+                st[4]=(float)Math.hypot(dx,dy);
+                st[6]=(float)Math.toDegrees(Math.atan2(dy,dx));
+                float[] t=transformOf(key); st[5]=t[2]; st[7]=t[4];
+                view.bringToFront();
+                return true;
+            } else if (action == android.view.MotionEvent.ACTION_MOVE) {
+                float density=getResources().getDisplayMetrics().density;
+                if (pinching[0] && e.getPointerCount() >= 2) {
+                    float dx=e.getX(1)-e.getX(0), dy=e.getY(1)-e.getY(0);
+                    float dist=(float)Math.hypot(dx,dy);
+                    float ang=(float)Math.toDegrees(Math.atan2(dy,dx));
+                    float[] t=transformOf(key);
+                    if (st[4] > 10) t[2]=Math.max(0.4f, Math.min(2.4f, st[5]*dist/st[4]));
+                    float da=ang-st[6];
+                    while (da > 180) da -= 360; while (da < -180) da += 360;
+                    t[4]=st[7]+da;
                     saveTransform(key,t); applyTransform(view,key);
+                    return true;
+                }
+                float dx=(e.getRawX()-st[0])/density;
+                float dy=(e.getRawY()-st[1])/density;
+                if (Math.abs(dx)+Math.abs(dy) > 5) moved[0]=true;
+                if (moved[0]) {
+                    float[] t=transformOf(key); t[0]=st[2]+dx; t[1]=st[3]+dy;
+                    // stacking: dragged item comes above neighbours and stays there
+                    int z=prefs.getInt("layoutZ",0)+1; prefs.edit().putInt("layoutZ",z).apply();
+                    t[6]=Math.min(40, 4 + (z % 30));
+                    saveTransform(key,t); applyTransform(view,key); view.bringToFront();
                 }
                 return true;
-            } else if (e.getAction() == android.view.MotionEvent.ACTION_UP) {
-                view.getParent().requestDisallowInterceptTouchEvent(false);
-                if (!moved[0]) transformDialog(view, key, label);
+            } else if (action == android.view.MotionEvent.ACTION_POINTER_UP) {
+                // after pinch, re-anchor drag so item does not jump
+                st[0]=e.getRawX(); st[1]=e.getRawY();
+                float[] t=transformOf(key); st[2]=t[0]; st[3]=t[1];
+                pinching[0]=false;
+                return true;
+            } else if (action == android.view.MotionEvent.ACTION_UP || action == android.view.MotionEvent.ACTION_CANCEL) {
+                if (view.getParent() != null) view.getParent().requestDisallowInterceptTouchEvent(false);
+                if (!moved[0] && action == android.view.MotionEvent.ACTION_UP) transformDialog(view, key, label);
+                pinching[0]=false;
                 return true;
             }
             return true;
@@ -1521,9 +1623,19 @@ public class MainActivity extends Activity {
         LinearLayout body = new LinearLayout(this);
         body.setOrientation(LinearLayout.VERTICAL); body.setPadding(dp(20),dp(8),dp(20),dp(16));
         sv.addView(body);
+        HorizontalScrollView qh=new HorizontalScrollView(this); qh.setHorizontalScrollBarEnabled(false);
+        LinearLayout qa=new LinearLayout(this);
+        qa.addView(chip("⟲ -15°", v->{ float[] t=transformOf(key); t[4]-=15; saveTransform(key,t); applyTransform(target,key); }));
+        qa.addView(chip("⟳ +15°", v->{ float[] t=transformOf(key); t[4]+=15; saveTransform(key,t); applyTransform(target,key); }));
+        qa.addView(chip("Straight 0°", v->{ float[] t=transformOf(key); t[4]=0; t[5]=0; saveTransform(key,t); applyTransform(target,key); }));
+        qa.addView(chip("Bigger +", v->{ float[] t=transformOf(key); t[2]=Math.min(2.4f,t[2]+0.15f); saveTransform(key,t); applyTransform(target,key); }));
+        qa.addView(chip("Smaller −", v->{ float[] t=transformOf(key); t[2]=Math.max(0.4f,t[2]-0.15f); saveTransform(key,t); applyTransform(target,key); }));
+        qa.addView(chip("⬆ Bring front", v->{ float[] t=transformOf(key); t[6]=40; saveTransform(key,t); applyTransform(target,key); target.bringToFront(); }));
+        qa.addView(chip("⬇ Send back", v->{ float[] t=transformOf(key); t[6]=0; saveTransform(key,t); applyTransform(target,key); }));
+        qh.addView(qa); body.addView(qh);
         String[] names = {"SIZE (choto/boro)", "HEIGHT (lomba)", "ROTATE (ghorao)", "BEND (baka)", "MOVE X (left/right)", "MOVE Y (up/down)"};
-        int[] mins = {60,60,-30,-40,-140,-140};
-        int[] maxs = {170,190,30,40,140,140};
+        int[] mins = {50,50,-180,-60,-320,-700};
+        int[] maxs = {220,240,180,60,320,700};
         for (int i=0;i<names.length;i++) {
             final int idx=i;
             float[] t0=transformOf(key);
@@ -1548,7 +1660,7 @@ public class MainActivity extends Activity {
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("Edit · " + label).setView(sv)
             .setPositiveButton("Save", null)
-            .setNeutralButton("Reset item", (d,w)->{ saveTransform(key,new float[]{0,0,1,1,0,0}); applyTransform(target,key); })
+            .setNeutralButton("Reset item", (d,w)->{ saveTransform(key,new float[]{0,0,1,1,0,0,0}); applyTransform(target,key); })
             .show();
     }
 
@@ -1612,7 +1724,7 @@ public class MainActivity extends Activity {
         run.setOnClickListener(v->runCommand(cmdIn.getText().toString()));
         row.addView(run); frame.addView(row);
         setContentView(frame);
-        cmdPrint("MONO COMMAND v9\nType /help — e.g. /open whatsapp · /apps · /folder games\n");
+        cmdPrint("MONO COMMAND v10\nType /help — e.g. /open whatsapp · /apps · /folder games\n");
         tick();
     }
     void cmdPrint(String s){
@@ -1695,6 +1807,100 @@ public class MainActivity extends Activity {
         }
     }
 
+
+    // ---------- v10 Nothing dot-matrix text (Ndot-like, drawn, no font file) ----------
+    class DotTextView extends View {
+        String text; int color; int heightPx; boolean center;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        DotTextView(Context c, String text, int color, int heightPx, boolean center) {
+            super(c); this.text = text == null ? "" : text.toUpperCase(Locale.ENGLISH);
+            this.color = color; this.heightPx = heightPx; this.center = center;
+        }
+        void setText(String t) { text = t == null ? "" : t.toUpperCase(Locale.ENGLISH); requestLayout(); invalidate(); }
+        String shown() {
+            String t = text.replaceAll("[^A-Z0-9 \\./>\\-\\+:_]", " ").trim();
+            if (center && t.length() > 13) t = t.substring(0, 12).trim() + ".";
+            return t.isEmpty() ? " " : t;
+        }
+        protected void onMeasure(int wSpec, int hSpec) {
+            String t = shown();
+            int cols = t.length() * 6 - 1;
+            float spacing = heightPx / 7f;
+            int wantW = Math.round(cols * spacing);
+            int avail = MeasureSpec.getSize(wSpec);
+            int modeW = MeasureSpec.getMode(wSpec);
+            int w = (modeW == MeasureSpec.UNSPECIFIED || avail <= 0) ? wantW : Math.min(avail, Math.max(wantW, avail));
+            if (center && modeW != MeasureSpec.UNSPECIFIED && avail > 0) w = avail;
+            setMeasuredDimension(Math.max(1, w), heightPx);
+        }
+        protected void onDraw(Canvas c) {
+            String t = shown();
+            int cols = t.length() * 6 - 1;
+            float spacing = Math.min(heightPx / 7f, getWidth() / Math.max(1f, cols));
+            float totalW = cols * spacing;
+            float x0 = center ? (getWidth() - totalW) / 2f : 0;
+            float y0 = (getHeight() - spacing * 7) / 2f;
+            for (int i = 0; i < t.length(); i++) {
+                String[] pat = dotPattern(t.charAt(i));
+                for (int row = 0; row < 7; row++) for (int col = 0; col < 5; col++) {
+                    boolean lit = pat[row].charAt(col) == '1';
+                    if (!lit) continue;
+                    p.setColor(color);
+                    c.drawCircle(x0 + (i * 6 + col) * spacing + spacing / 2f,
+                            y0 + row * spacing + spacing / 2f, spacing * 0.36f, p);
+                }
+            }
+        }
+    }
+    static String[] dotPattern(char ch) {
+        switch (ch) {
+            case 'A': return new String[]{"01110","10001","10001","11111","10001","10001","10001"};
+            case 'B': return new String[]{"11110","10001","10001","11110","10001","10001","11110"};
+            case 'C': return new String[]{"01110","10001","10000","10000","10000","10001","01110"};
+            case 'D': return new String[]{"11100","10010","10001","10001","10001","10010","11100"};
+            case 'E': return new String[]{"11111","10000","10000","11110","10000","10000","11111"};
+            case 'F': return new String[]{"11111","10000","10000","11110","10000","10000","10000"};
+            case 'G': return new String[]{"01110","10001","10000","10111","10001","10001","01111"};
+            case 'H': return new String[]{"10001","10001","10001","11111","10001","10001","10001"};
+            case 'I': return new String[]{"01110","00100","00100","00100","00100","00100","01110"};
+            case 'J': return new String[]{"00111","00010","00010","00010","00010","10010","01100"};
+            case 'K': return new String[]{"10001","10010","10100","11000","10100","10010","10001"};
+            case 'L': return new String[]{"10000","10000","10000","10000","10000","10000","11111"};
+            case 'M': return new String[]{"10001","11011","10101","10101","10001","10001","10001"};
+            case 'N': return new String[]{"10001","11001","10101","10011","10001","10001","10001"};
+            case 'O': return new String[]{"01110","10001","10001","10001","10001","10001","01110"};
+            case 'P': return new String[]{"11110","10001","10001","11110","10000","10000","10000"};
+            case 'Q': return new String[]{"01110","10001","10001","10001","10101","10010","01101"};
+            case 'R': return new String[]{"11110","10001","10001","11110","10100","10010","10001"};
+            case 'S': return new String[]{"01111","10000","10000","01110","00001","00001","11110"};
+            case 'T': return new String[]{"11111","00100","00100","00100","00100","00100","00100"};
+            case 'U': return new String[]{"10001","10001","10001","10001","10001","10001","01110"};
+            case 'V': return new String[]{"10001","10001","10001","10001","10001","01010","00100"};
+            case 'W': return new String[]{"10001","10001","10001","10101","10101","11011","10001"};
+            case 'X': return new String[]{"10001","01010","00100","00100","00100","01010","10001"};
+            case 'Y': return new String[]{"10001","10001","01010","00100","00100","00100","00100"};
+            case 'Z': return new String[]{"11111","00001","00010","00100","01000","10000","11111"};
+            case '0': return new String[]{"01110","10001","10011","10101","11001","10001","01110"};
+            case '1': return new String[]{"00100","01100","00100","00100","00100","00100","01110"};
+            case '2': return new String[]{"01110","10001","00001","00010","00100","01000","11111"};
+            case '3': return new String[]{"01110","10001","00001","00110","00001","10001","01110"};
+            case '4': return new String[]{"00010","00110","01010","10010","11111","00010","00010"};
+            case '5': return new String[]{"11111","10000","11110","00001","00001","10001","01110"};
+            case '6': return new String[]{"00110","01000","10000","11110","10001","10001","01110"};
+            case '7': return new String[]{"11111","00001","00010","00100","01000","01000","01000"};
+            case '8': return new String[]{"01110","10001","10001","01110","10001","10001","01110"};
+            case '9': return new String[]{"01110","10001","10001","01111","00001","00010","01100"};
+            case '.': return new String[]{"00000","00000","00000","00000","00000","01100","01100"};
+            case '-': return new String[]{"00000","00000","00000","01110","00000","00000","00000"};
+            case '/': return new String[]{"00001","00010","00010","00100","01000","01000","10000"};
+            case '>': return new String[]{"10000","01000","00100","00010","00100","01000","10000"};
+            case '+': return new String[]{"00000","00100","00100","01110","00100","00100","00000"};
+            case ':': return new String[]{"00000","01100","01100","00000","01100","01100","00000"};
+            case '_': return new String[]{"00000","00000","00000","00000","00000","00000","11111"};
+            default: return new String[]{"00000","00000","00000","00000","00000","00000","00000"};
+        }
+    }
+
     // ---------- v9 real dot-matrix clock ----------
     class DotClockView extends View {
         String text="12:00"; int on=Color.WHITE, off=Color.rgb(42,42,42), acc=Color.rgb(255,45,32);
@@ -1728,7 +1934,7 @@ public class MainActivity extends Activity {
         protected void onDraw(Canvas c){
             int cols=text.length()*6-1;
             float spacing=getWidth()/Math.max(1f,cols);
-            float rOn=spacing*0.34f, rOff=spacing*0.16f;
+            float rOn=spacing*0.38f, rOff=spacing*0.13f;
             for(int i=0;i<text.length();i++){
                 String[] pat=pattern(text.charAt(i));
                 for(int row=0;row<7;row++)for(int col=0;col<5;col++){
