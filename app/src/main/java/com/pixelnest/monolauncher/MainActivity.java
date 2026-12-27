@@ -634,6 +634,13 @@ public class MainActivity extends Activity {
         pinnedBox.addView(pinnedRow);
         root.addView(pinnedBox);
 
+        recentBox = new LinearLayout(this); recentBox.setOrientation(LinearLayout.VERTICAL);
+        recentBox.setClipChildren(false); recentBox.setClipToPadding(false);
+        recentBox.addView(sectionTitle("RECENT · TOP"));
+        recentRow = new GridLayout(this); recentRow.setColumnCount(cols);
+        recentRow.setClipChildren(false); recentRow.setClipToPadding(false);
+        recentBox.addView(recentRow); root.addView(recentBox);
+
         folderBox = new LinearLayout(this); folderBox.setOrientation(LinearLayout.VERTICAL);
         folderBox.setClipChildren(false); folderBox.setClipToPadding(false);
         folderBox.addView(sectionTitle("FOLDERS"));
@@ -645,12 +652,6 @@ public class MainActivity extends Activity {
         // v6: auto folders live inside the same FOLDERS section (no separate AUTO FOLDERS)
         autoBox = folderBox; autoGrid = folderGrid;
 
-        recentBox = new LinearLayout(this); recentBox.setOrientation(LinearLayout.VERTICAL);
-        recentBox.setClipChildren(false); recentBox.setClipToPadding(false);
-        recentBox.addView(sectionTitle("RECENT"));
-        recentRow = new GridLayout(this); recentRow.setColumnCount(cols);
-        recentRow.setClipChildren(false); recentRow.setClipToPadding(false);
-        recentBox.addView(recentRow); root.addView(recentBox);
         countTv = sectionTitle("ALL APPS");
         countDot = (DotTextView) ((LinearLayout) countTv).getChildAt(0);
         root.addView(countTv);
@@ -663,7 +664,7 @@ public class MainActivity extends Activity {
         applyTransform(pinnedBox, "section:pinned");
         applyTransform(folderBox, "section:folders");
         applyTransform(allAppsBox, "section:allapps");
-        TextView foot = tv("Mono Launcher v17 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v20 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
@@ -1076,13 +1077,13 @@ public class MainActivity extends Activity {
             if (!query.isEmpty() && !fuzzy(displayLabel(a),query) && !fuzzy(a.label,query) && !a.pkg.toLowerCase(Locale.ENGLISH).contains(query)) continue;
             shownApps.add(a);
         }
-        if(!query.isEmpty()) Collections.sort(shownApps,(x,y)->{int d=searchScore(x,query)-searchScore(y,query); return d!=0?d:launchCount(y.pkg)-launchCount(x.pkg);});
+        if(!query.isEmpty()){ List<String> rp0=recentPkgs(); Collections.sort(shownApps,(x,y)->{int d=searchScore(x,query)-searchScore(y,query); if(d!=0)return d; int ix=rp0.indexOf(x.pkg),iy=rp0.indexOf(y.pkg); if(ix<0)ix=999; if(iy<0)iy=999; if(ix!=iy)return ix-iy; return launchCount(y.pkg)-launchCount(x.pkg);}); }
         else if(sortMode==1) Collections.sort(shownApps,(x,y)->launchCount(y.pkg)-launchCount(x.pkg));
         else if(sortMode==2){ List<String> rp=recentPkgs(); Collections.sort(shownApps,(x,y)->{int ix=rp.indexOf(x.pkg),iy=rp.indexOf(y.pkg); if(ix<0)ix=999; if(iy<0)iy=999; return ix-iy;}); }
         firstSearchApp = shownApps.isEmpty()?null:shownApps.get(0);
         int recentShown=0;
         if(showRecent && query.isEmpty() && recentRow!=null){
-            for(String pkg:recentPkgs()){ App a=byPkg.get(pkg); if(a==null||hidden.contains(pkg)||pins.contains(pkg))continue; recentRow.addView(appCell(a,true,0)); if(++recentShown>=cols)break; }
+            for(String pkg:recentPkgs()){ App a=byPkg.get(pkg); if(a==null||hidden.contains(pkg))continue; recentRow.addView(appCell(a,true,0)); if(++recentShown>=cols*2)break; }
         }
         if(recentBox!=null) recentBox.setVisibility(recentShown>0?View.VISIBLE:View.GONE);
         pinnedBox.setVisibility(showPinned && pinShown > 0 ? View.VISIBLE : View.GONE);

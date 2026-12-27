@@ -43,7 +43,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-/** v18 overlay: small slightly-curved dot volume (modes, expandable streams) + clock-only lock.
+/** v20 overlay: long vertical dot volume (one mode-cycle button, settings/all-volumes below) + clock-only lock.
  * Top shutter/control bar permanently removed. */
 public class OverlayService extends Service {
     public static OverlayService instance;
@@ -221,7 +221,7 @@ public class OverlayService extends Service {
     static final int[] VOL_STREAMS = {AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING,
             AudioManager.STREAM_ALARM, AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_VOICE_CALL};
     static final String[] VOL_NAMES = {"MEDIA", "RING", "ALARM", "NOTIFY", "CALL"};
-    boolean volExpanded = false; TextView[] modeBtns = new TextView[3];
+    boolean volExpanded = false; TextView modeBtn;
     DotTrack[] rowTracks = new DotTrack[5];
     TextView[] rowPcts = new TextView[5];
 
@@ -253,12 +253,50 @@ public class OverlayService extends Service {
         try { am.setStreamVolume(stream, Math.round(pct * max / 100f), 0); } catch (Exception ignored) {}
         prefs.edit().putInt("volPct_" + stream, pct).apply();
     }
-    public void adjustVolume(int direction) {
-        // v17: hardware +/- = exactly 1% step (12 -> 13 -> 14), smooth slight change
+    public void adjustVolume(int direction) { adjustVolume(direction, 1); }
+    public void adjustVolume(int direction, int step) {
+        // v20: light press = 1%; held/hard press repeats with growing step (fast)
         volStream = currentStream();
         if (direction == 0) setPercent(volStream, targetPct(volStream) == 0 ? 50 : 0);
-        else setPercent(volStream, targetPct(volStream) + direction);
+        else setPercent(volStream, targetPct(volStream) + direction * Math.max(1, step));
         showVolumePanel(volStream);
+    }
+    void cycleRingerMode() {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) return;
+        int cur = am.getRingerMode();
+        int next = cur == AudioManager.RINGER_MODE_NORMAL ? AudioManager.RINGER_MODE_VIBRATE
+                : cur == AudioManager.RINGER_MODE_VIBRATE ? AudioManager.RINGER_MODE_SILENT
+                : AudioManager.RINGER_MODE_NORMAL;
+        setRingerMode(next);
+    }
+    // +/- button: tap = 1%, hold = repeats faster and faster
+    void bindRepeatStep(TextView btn, int stream, int dir) {
+        final Runnable[] rep = new Runnable[1];
+        final int[] tick = {0};
+        btn.setOnTouchListener((v, e) -> {
+            if (e.getAction() == MotionEvent.ACTION_DOWN) {
+                tick[0] = 0;
+                setPercent(stream, targetPct(stream) + dir); updateVolumePanel(); scheduleHideVolume();
+                rep[0] = new Runnable() {
+                    public void run() {
+                        tick[0]++;
+                        int step = tick[0] < 4 ? 1 : tick[0] < 9 ? 2 : tick[0] < 16 ? 5 : 10;
+                        setPercent(stream, targetPct(stream) + dir * step);
+                        updateVolumePanel(); scheduleHideVolume();
+                        handler.postDelayed(this, tick[0] < 4 ? 320 : tick[0] < 9 ? 160 : 90);
+                    }
+                };
+                handler.postDelayed(rep[0], 420);
+                return true;
+            }
+            if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
+                if (rep[0] != null) handler.removeCallbacks(rep[0]);
+                scheduleHideVolume();
+                return true;
+            }
+            return false;
+        });
     }
     void setRingerMode(int mode) {
         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
@@ -271,65 +309,63 @@ public class OverlayService extends Service {
         if (!Settings.canDrawOverlays(this)) return;
         if (!pref("overlayEnabled", false) || !pref("overlayVolume", true)) { hideVolume(); return; }
         volStream = stream;
-        volExpanded = pref("volExpanded18", false);
+        volExpanded = pref("volExpanded20", false);
         volumeShownAt = System.currentTimeMillis();
         if (volumeView != null) { updateVolumePanel(); scheduleHideVolume(); return; }
         Context c = themed();
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(12), dp(10), dp(12), dp(10));
-        card.setBackground(box(Color.rgb(5, 5, 5), Color.rgb(58, 58, 58), 26));
+        card.setPadding(dp(10), dp(10), dp(10), dp(10));
+        card.setBackground(box(Color.rgb(5, 5, 5), Color.rgb(58, 58, 58), 28));
 
-        // modes on top: Normal / Silent / Vibrate
-        LinearLayout modeRow = new LinearLayout(c);
-        modeRow.setOrientation(LinearLayout.HORIZONTAL);
-        String[] modeNames = {"NORMAL", "SILENT", "VIBRATE"};
-        int[] modeVals = {AudioManager.RINGER_MODE_NORMAL, AudioManager.RINGER_MODE_SILENT, AudioManager.RINGER_MODE_VIBRATE};
-        for (int i = 0; i < 3; i++) {
-            final int mv = modeVals[i];
-            TextView mb = tv(c, modeNames[i], 9, Color.WHITE, true);
-            mb.setGravity(Gravity.CENTER); mb.setPadding(dp(4), dp(8), dp(4), dp(8));
-            mb.setBackground(box(Color.rgb(22,22,22), Color.rgb(52,52,52), 16));
-            mb.setOnClickListener(v -> setRingerMode(mv));
-            modeBtns[i] = mb;
-            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1);
-            if (i > 0) mp.leftMargin = dp(6);
-            modeRow.addView(mb, mp);
-        }
-        card.addView(modeRow, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        // v20 top: ONE mode button, tap cycles NORMAL -> VIBRATE -> SILENT
+        modeBtn = tv(c, "NORMAL ●", 10, Color.WHITE, true);
+        modeBtn.setGravity(Gravity.CENTER); modeBtn.setLetterSpacing(0.16f);
+        modeBtn.setPadding(dp(6), dp(9), dp(6), dp(9));
+        modeBtn.setBackground(box(Color.rgb(22,22,22), accent(), 18));
+        modeBtn.setOnClickListener(v -> cycleRingerMode());
+        card.addView(modeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        TextView modeHint = tv(c, "TAP = MODE", 7, Color.rgb(130,130,130), true);
+        modeHint.setGravity(Gravity.CENTER); modeHint.setLetterSpacing(0.22f);
+        LinearLayout.LayoutParams mhp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        mhp.topMargin = dp(3); modeHint.setLayoutParams(mhp); card.addView(modeHint);
 
-        // curved dot arc + percent
-        LinearLayout arcRow = new LinearLayout(c);
-        arcRow.setOrientation(LinearLayout.HORIZONTAL); arcRow.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout left = new LinearLayout(c);
-        left.setOrientation(LinearLayout.VERTICAL); left.setGravity(Gravity.CENTER);
-        TextView plus = tv(c, "+", 20, Color.WHITE, true);
-        plus.setGravity(Gravity.CENTER); plus.setPadding(dp(10), dp(2), dp(10), dp(2));
-        plus.setOnClickListener(v -> { setPercent(volStream, targetPct(volStream) + 1); updateVolumePanel(); scheduleHideVolume(); });
-        left.addView(plus);
-        volPct = tv(c, "0%", 20, Color.WHITE, true);
-        volPct.setGravity(Gravity.CENTER);
-        left.addView(volPct);
-        TextView streamName = tv(c, streamLabel(stream), 8, Color.rgb(160, 160, 160), true);
-        streamName.setGravity(Gravity.CENTER); streamName.setLetterSpacing(0.25f);
-        left.addView(streamName);
-        TextView minus = tv(c, "−", 20, Color.WHITE, true);
-        minus.setGravity(Gravity.CENTER); minus.setPadding(dp(10), dp(2), dp(10), dp(2));
-        minus.setOnClickListener(v -> { setPercent(volStream, targetPct(volStream) - 1); updateVolumePanel(); scheduleHideVolume(); });
-        left.addView(minus);
-        arcRow.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        TextView volLabel = tv(c, "VOLUME", 9, Color.rgb(170,170,170), true);
+        volLabel.setGravity(Gravity.CENTER); volLabel.setLetterSpacing(0.3f);
+        LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        vlp.topMargin = dp(8); volLabel.setLayoutParams(vlp); card.addView(volLabel);
+
+        TextView plus = tv(c, "+", 24, Color.WHITE, true);
+        plus.setGravity(Gravity.CENTER); plus.setPadding(dp(14), dp(2), dp(14), dp(0));
+        bindRepeatStep(plus, volStream, 1);
+        card.addView(plus);
+
+        // v20: long vertical dot bar
         volBar = new VolumeBar(c);
-        int volH = prefs.getInt("volumeSize",1)==0?104:prefs.getInt("volumeSize",1)==2?146:124;
-        arcRow.addView(volBar, new LinearLayout.LayoutParams(dp(56), dp(volH)));
-        LinearLayout.LayoutParams arp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        arp.topMargin = dp(8); arcRow.setLayoutParams(arp);
-        card.addView(arcRow);
+        int volH = prefs.getInt("volumeSize",1)==0?210:prefs.getInt("volumeSize",1)==2?300:256;
+        card.addView(volBar, new LinearLayout.LayoutParams(dp(52), dp(volH)));
 
-        TextView expand = tv(c, volExpanded ? "ALL VOLUMES  ▴" : "ALL VOLUMES  ▾", 10, accent(), true);
-        expand.setGravity(Gravity.CENTER); expand.setLetterSpacing(0.18f);
-        expand.setPadding(dp(10), dp(8), dp(10), dp(4));
+        volPct = tv(c, "0%", 22, Color.WHITE, true);
+        volPct.setGravity(Gravity.CENTER);
+        card.addView(volPct);
+        TextView streamName = tv(c, streamLabel(stream), 8, accent(), true);
+        streamName.setGravity(Gravity.CENTER); streamName.setLetterSpacing(0.28f);
+        card.addView(streamName);
+
+        TextView minus = tv(c, "−", 24, Color.WHITE, true);
+        minus.setGravity(Gravity.CENTER); minus.setPadding(dp(14), dp(0), dp(14), dp(2));
+        bindRepeatStep(minus, volStream, -1);
+        card.addView(minus);
+        TextView holdHint = tv(c, "HOLD = FAST", 7, Color.rgb(130,130,130), true);
+        holdHint.setGravity(Gravity.CENTER); holdHint.setLetterSpacing(0.2f);
+        card.addView(holdHint);
+
+        // below: settings / all volumes expand
+        TextView expand = tv(c, volExpanded ? "SETTINGS · ALL VOLUMES  ▴" : "SETTINGS · ALL VOLUMES  ▾", 9, accent(), true);
+        expand.setGravity(Gravity.CENTER); expand.setLetterSpacing(0.14f);
+        expand.setPadding(dp(8), dp(10), dp(8), dp(4));
         expand.setOnClickListener(v -> {
-            prefs.edit().putBoolean("volExpanded18", !volExpanded).apply();
+            prefs.edit().putBoolean("volExpanded20", !volExpanded).apply();
             hideVolume(); showVolumePanel(volStream);
         });
         card.addView(expand);
@@ -343,16 +379,16 @@ public class OverlayService extends Service {
                 TextView lab = tv(c, VOL_NAMES[i], 9, Color.rgb(190, 190, 190), true);
                 lab.setLetterSpacing(0.14f);
                 row.addView(lab, new LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT));
-                TextView rm = tv(c, "−", 15, Color.WHITE, true);
+                TextView rm = tv(c, "−", 16, Color.WHITE, true);
                 rm.setGravity(Gravity.CENTER); rm.setPadding(dp(6), 0, dp(6), 0);
-                rm.setOnClickListener(v -> { setPercent(st, targetPct(st) - 1); updateVolumePanel(); scheduleHideVolume(); });
+                bindRepeatStep(rm, st, -1);
                 row.addView(rm);
                 DotTrack track = new DotTrack(c, st);
                 rowTracks[i] = track;
                 row.addView(track, new LinearLayout.LayoutParams(0, dp(26), 1));
-                TextView rp = tv(c, "+", 15, Color.WHITE, true);
+                TextView rp = tv(c, "+", 16, Color.WHITE, true);
                 rp.setGravity(Gravity.CENTER); rp.setPadding(dp(6), 0, dp(6), 0);
-                rp.setOnClickListener(v -> { setPercent(st, targetPct(st) + 1); updateVolumePanel(); scheduleHideVolume(); });
+                bindRepeatStep(rp, st, 1);
                 row.addView(rp);
                 TextView pct = tv(c, "0%", 11, Color.WHITE, true);
                 pct.setGravity(Gravity.END);
@@ -367,7 +403,7 @@ public class OverlayService extends Service {
         closeVol.setOnClickListener(v -> hideVolume());
         card.addView(closeVol);
 
-        WindowManager.LayoutParams lp = overlayParams(dp(volExpanded ? 252 : 156),
+        WindowManager.LayoutParams lp = overlayParams(dp(volExpanded ? 258 : 112),
                 WindowManager.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
         lp.x = dp(6);
         try { wm.addView(card, lp); volumeView = card; } catch (Exception ignored) { return; }
@@ -383,14 +419,12 @@ public class OverlayService extends Service {
         if (volPct != null) volPct.setText(pct + "%");
         if (volBar != null) { volBar.fraction = pct / 100f; volBar.invalidate(); }
         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-        if (am != null) {
+        if (am != null && modeBtn != null) {
             int rm = am.getRingerMode();
-            int[] mv = {AudioManager.RINGER_MODE_NORMAL, AudioManager.RINGER_MODE_SILENT, AudioManager.RINGER_MODE_VIBRATE};
-            for (int i = 0; i < 3; i++) if (modeBtns[i] != null) {
-                boolean on = rm == mv[i];
-                modeBtns[i].setTextColor(on ? accent() : Color.WHITE);
-                modeBtns[i].setBackground(box(on ? Color.rgb(38,18,18) : Color.rgb(22,22,22), on ? accent() : Color.rgb(52,52,52), 16));
-            }
+            String name = rm == AudioManager.RINGER_MODE_VIBRATE ? "VIBRATE ≋"
+                    : rm == AudioManager.RINGER_MODE_SILENT ? "SILENT ○" : "NORMAL ●";
+            modeBtn.setText(name);
+            modeBtn.setTextColor(rm == AudioManager.RINGER_MODE_NORMAL ? Color.WHITE : accent());
         }
         for (int i = 0; i < VOL_STREAMS.length; i++) {
             int p = targetPct(VOL_STREAMS[i]);
@@ -405,7 +439,7 @@ public class OverlayService extends Service {
     }
     void hideVolume() {
         handler.removeCallbacks(hideVolumeLater);
-        removeView(volumeView); volumeView = null; volBar = null; volPct = null; modeBtns = new TextView[3];
+        removeView(volumeView); volumeView = null; volBar = null; volPct = null; modeBtn = null;
         rowTracks = new DotTrack[5]; rowPcts = new TextView[5]; volumeShownAt = 0;
     }
 
@@ -416,12 +450,12 @@ public class OverlayService extends Service {
         VolumeBar(Context c) { super(c); }
         float[] pointAt(float t) { // t 0 bottom -> 1 top, arc bulging right
             float w = getWidth(), h = getHeight(), pad = dp(12);
-            float x0 = w * 0.38f, y0 = h - pad, x1 = w * 0.82f, y1 = h / 2f, x2 = w * 0.38f, y2 = pad;
+            float x0 = w * 0.5f, y0 = h - pad, x1 = w * 0.62f, y1 = h / 2f, x2 = w * 0.5f, y2 = pad;
             float u = 1 - t;
             return new float[]{u*u*x0 + 2*u*t*x1 + t*t*x2, u*u*y0 + 2*u*t*y1 + t*t*y2};
         }
         @Override protected void onDraw(Canvas canvas) {
-            int dots = 41;
+            int dots = 61;
             for (int i = 0; i < dots; i++) {
                 float t = i / (float) (dots - 1);
                 float[] pt = pointAt(t);

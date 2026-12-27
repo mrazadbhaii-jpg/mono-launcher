@@ -49,11 +49,15 @@ public class ClearService extends AccessibilityService {
                     }
                     if (event.getAction() == KeyEvent.ACTION_DOWN) {
                         long now = System.currentTimeMillis();
-                        if (now - lastVolKeyAt < 110) return true;
+                        int rep = event.getRepeatCount();
+                        // v20: light tap = 1%; holding repeats faster with bigger steps
+                        if (rep == 0 && now - lastVolKeyAt < 90) return true;
+                        if (rep > 0 && now - lastVolKeyAt < 55) return true;
                         lastVolKeyAt = now;
                         int dir = code == KeyEvent.KEYCODE_VOLUME_UP ? 1
                                 : code == KeyEvent.KEYCODE_VOLUME_DOWN ? -1 : 0;
-                        OverlayService.instance.adjustVolume(dir);
+                        int step = rep <= 2 ? 1 : rep <= 6 ? 2 : rep <= 12 ? 5 : 10;
+                        OverlayService.instance.adjustVolume(dir, step);
                     }
                     return true;
                 } else if (OverlayService.instance != null) {
