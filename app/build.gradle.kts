@@ -6,8 +6,8 @@ android {
         applicationId = "com.pixelnest.monolauncher"
         minSdk = 29
         targetSdk = 34
-        versionCode = 12
-        versionName = "12.0"
+        versionCode = 13
+        versionName = "13.0"
     }
     signingConfigs {
         create("fixed") {
@@ -20,7 +20,7 @@ android {
     }
     buildTypes {
         debug { signingConfig = signingConfigs.getByName("fixed") }
-        release { isMinifyEnabled = false; signingConfig = signingConfigs.getByName("fixed") }
+        release { isMinifyEnabled = true; isShrinkResources = true; proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt")); signingConfig = signingConfigs.getByName("fixed") }
     }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
 }

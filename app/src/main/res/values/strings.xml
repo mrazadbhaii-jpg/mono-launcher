@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">Mono Launcher</string>
-    <string name="accessibility_desc">Mono Launcher: volume button-e Mono volume panel ar upor theke system shade namle Mono shutter khole. Clear All nei. Kichu pore na ba pathay na.</string>
+    <string name="accessibility_desc">Mono Launcher: upor theke system shade namle detect kore Mono control panel khole, volume button-e choto Mono volume. Island/Clear All nei. Kichu pore na ba pathay na.</string>
 </resources>
