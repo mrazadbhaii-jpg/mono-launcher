@@ -124,17 +124,17 @@ public class ClearService extends AccessibilityService {
                 // Only if a Clear-all-ish node exists OR class says recents (avoid showing on notification shade)
                 if (cls.contains("recents") || cls.contains("overview") || hasClearNode()) {
                     recentsAt = System.currentTimeMillis();
-                    showOverlay();
-                    handler.postDelayed(this::maybeHide, 12000);
+                    showOverlay(); // auto-hides in 6s (v11, was stuck 12s+)
                 }
             }
-            if (pkg.equals(getPackageName()) && event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                    && System.currentTimeMillis() - recentsAt > 600) {
-                hideOverlay();
+            if (event.getEventType() == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
+                    && !pkg.contains("systemui") && !pkg.contains("launcher")
+                    && System.currentTimeMillis() - recentsAt > 700) {
+                hideOverlay(); // left recents -> button must not stay stuck
             }
         } catch (Exception ignored) {}
     }
-    void maybeHide() { if (System.currentTimeMillis() - recentsAt >= 11500) hideOverlay(); }
+    void maybeHide() { if (System.currentTimeMillis() - recentsAt >= 5500) hideOverlay(); }
     boolean hasClearNode() {
         try {
             AccessibilityNodeInfo root = getRootInActiveWindow();
@@ -173,11 +173,13 @@ public class ClearService extends AccessibilityService {
                     PixelFormat.TRANSLUCENT);
             lp.gravity = Gravity.BOTTOM | Gravity.CENTER_HORIZONTAL;
             lp.y = 140;
+            overlayBtn.setOnLongClickListener(v -> { hideOverlay(); return true; }); // long-press = remove
             wm.addView(overlayBtn, lp);
             overlayShown = true;
+            handler.postDelayed(this::maybeHide, CLEAR_TOKEN, 6000);
         } catch (Exception ignored) { overlayShown = false; }
     }
-    void hideOverlay() {
+    public void hideOverlay() {
         try {
             if (wm != null && overlayBtn != null) {
                 overlayBtn.setVisibility(android.view.View.GONE);
@@ -187,6 +189,12 @@ public class ClearService extends AccessibilityService {
         overlayShown = false; overlayBtn = null;
     }
 
+    // Emergency: remove every stuck Mono overlay view right now.
+    public void forceRemoveOverlays() {
+        handler.removeCallbacksAndMessages(CLEAR_TOKEN);
+        clearing = false; hideOverlay();
+        if (OverlayService.instance != null) OverlayService.instance.hideAllViews();
+    }
     public void clearAll() {
         if (clearing) return; // already running: ignore extra taps (loop guard)
         clearing = true;

@@ -1325,6 +1325,23 @@ public class MainActivity extends Activity {
             overlayLock = !overlayLock; saveB("overlayLock", overlayLock);
             refreshOverlayService(); refresh.run();
         }));
+        boolean islandOn = prefs.getBoolean("overlayIsland", true);
+        ro.addView(optChip("Dynamic Island " + (islandOn ? "ON" : "OFF"), islandOn, v -> {
+            prefs.edit().putBoolean("overlayIsland", !islandOn).apply();
+            refreshOverlayService(); refresh.run();
+        }));
+        ro.addView(optChip("Island notifications", false, v -> {
+            if (holder[0] != null) holder[0].dismiss();
+            try { startActivity(new Intent("android.settings.ACTION_NOTIFICATION_LISTENER_SETTINGS")); }
+            catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
+        }));
+        ro.addView(optChip("Remove stuck overlays", false, v -> {
+            if (ClearService.instance != null) ClearService.instance.forceRemoveOverlays();
+            overlayEnabled = false; saveB("overlayEnabled", false);
+            OverlayService.stop(this);
+            Toast.makeText(this, "Stuck overlay removed. Overlay abar ON korun Customize theke", Toast.LENGTH_LONG).show();
+            if (holder[0] != null) holder[0].dismiss();
+        }));
         boolean interceptShade = prefs.getBoolean("overlayInterceptShade", true);
         ro.addView(optChip("Block system shade " + (interceptShade ? "ON" : "OFF"), interceptShade, v -> {
             prefs.edit().putBoolean("overlayInterceptShade", !interceptShade).apply(); refresh.run();
