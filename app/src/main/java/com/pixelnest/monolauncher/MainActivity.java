@@ -92,7 +92,7 @@ public class MainActivity extends Activity {
     int clockStyle; boolean clockSeconds;
     boolean overlayEnabled, overlayShutter, overlayVolume, overlayLock;
     int mode; boolean editMode=false;
-    boolean redTouch; int redIntensity;
+    boolean redTouch; int redIntensity; boolean iconBorderOn; int iconBorderIntensity; int customizeScrollY=0;
     boolean nothingLanguage, azSections, batterySaver; int azStyle, labelSizePref, volumeSizePref; String azFilter="";
     boolean showRecent, showDock, haptics, launchAnim; int sortMode; long lastWidgetTap=0; App firstSearchApp;
     LinearLayout recentBox; GridLayout recentRow;
@@ -245,7 +245,9 @@ public class MainActivity extends Activity {
         folderSizePref = prefs.getInt("folderSize", 46);
         mode = prefs.getInt("mode", 0);
         redTouch = prefs.getBoolean("redTouch", true);
-        redIntensity = prefs.getInt("redIntensity", 35); // 0 normal Nothing, 1 command terminal
+        redIntensity = prefs.getInt("redIntensity", 35);
+        iconBorderOn = prefs.getBoolean("iconBorderOn", true);
+        iconBorderIntensity = prefs.getInt("iconBorderIntensity", 70);
         showRecent=false; prefs.edit().putBoolean("showRecent",false).apply(); showDock=false; // v22u: Recent removed prefs.edit().putBoolean("showDock",false).apply(); // v17 dock removed
         haptics=prefs.getBoolean("haptics",true); launchAnim=prefs.getBoolean("launchAnim",true);
         sortMode=prefs.getInt("sortMode",0); if(sortMode>1)sortMode=0; //0 A-Z 1 most used (recent sort removed)
@@ -413,8 +415,10 @@ public class MainActivity extends Activity {
         t.setPadding(dp(16), dp(10), dp(16), dp(10));
         t.setBackground(ripple(box(cardFill(), cardStroke(), theme == 1 ? 6 : 22)));
         t.setOnClickListener(l);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        p.setMargins(0, 0, dp(8), 0); t.setLayoutParams(p);
+        GridLayout.LayoutParams p = new GridLayout.LayoutParams();
+        p.width = 0; p.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+        p.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
+        p.setMargins(0, 0, dp(8), dp(8)); t.setLayoutParams(p);
         return t;
     }
     // v10: section titles in real dot-matrix (Ndot-like), full width, never clipped
@@ -882,7 +886,7 @@ public class MainActivity extends Activity {
 
     Bitmap iconBitmap(App a) { try {
         if (iconCache.size() > 400) iconCache.clear();
-        String key = a.pkg + "|v22final4-premiumlogo26-nonotif|" + iconMode;
+        String key = a.pkg + "|v15-icon-revert|" + iconMode + "|" + accent();
         Bitmap cached = iconCache.get(key);
         if (cached != null) return cached;
         int size = dp(56);
@@ -891,67 +895,32 @@ public class MainActivity extends Activity {
         if (a.icon != null) {
             Drawable d = a.icon.mutate();
             if (iconMode == 0) {
-                // Premium Nothing dot icon: keep the original logo recognisable.
-                // Sample the real (colour) logo on a fine 26x26 dot grid, remove
-                // the icon's flat background colour, then draw clean white dots
-                // whose size/alpha follows the logo shape + internal detail.
-                int src = Math.max(size * 3, 192);
-                Bitmap tmp = Bitmap.createBitmap(src, src, Bitmap.Config.ARGB_8888);
+                // REVERTED exactly to the v15/v16 icon style (8+ versions ago):
+                // original logo sampled into an 18x18 dot grid, white dots
+                // sized by brightness/alpha. Logo stays recognisable.
+                Bitmap tmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
                 Canvas tc = new Canvas(tmp);
-                d.setColorFilter(null);
-                d.setBounds(0, 0, src, src); d.draw(tc);
-                // Estimate flat background from edge/corner pixels (premultiplied-safe averages).
-                long bgR=0,bgG=0,bgB=0,bgA=0; int bgN=0;
-                int[] edge = {2, src/4, src/2, (3*src)/4, src-3};
-                for (int e : edge) {
-                    int[] pts = {tmp.getPixel(e,2), tmp.getPixel(e,src-3), tmp.getPixel(2,e), tmp.getPixel(src-3,e)};
-                    for (int px : pts) { int av=Color.alpha(px); if(av>200){bgR+=Color.red(px);bgG+=Color.green(px);bgB+=Color.blue(px);bgA+=av;bgN++;} }
-                }
-                boolean hasBg = bgN >= 8;
-                float bgr = hasBg ? bgR/(float)bgN : 0, bgg = hasBg ? bgG/(float)bgN : 0, bgb = hasBg ? bgB/(float)bgN : 0;
-                float bgLum = (0.299f*bgr + 0.587f*bgg + 0.114f*bgb) / 255f;
-                int gridN = 26; float step = size / (float) gridN;
-                float cell = src / (float) gridN;
+                ColorMatrix m = new ColorMatrix(); m.setSaturation(0f);
+                d.setColorFilter(new ColorMatrixColorFilter(m));
+                d.setBounds(0, 0, size, size); d.draw(tc);
+                int gridN = 18; float step = size / (float) gridN;
                 Paint dotP = new Paint(Paint.ANTI_ALIAS_FLAG);
                 for (int gy = 0; gy < gridN; gy++) for (int gx = 0; gx < gridN; gx++) {
-                    // Average the whole cell (not one pixel) = smooth, arranged dots.
-                    long r=0,g=0,b=0,aSum=0; int n=0;
-                    int x0=(int)(gx*cell), x1=Math.max(x0+1,(int)((gx+1)*cell));
-                    int y0=(int)(gy*cell), y1=Math.max(y0+1,(int)((gy+1)*cell));
-                    for (int y=y0;y<y1;y+=2) for (int x=x0;x<x1;x+=2) {
-                        int px=tmp.getPixel(Math.min(src-1,x),Math.min(src-1,y));
-                        int av=Color.alpha(px); aSum+=av; r+=(long)Color.red(px)*av; g+=(long)Color.green(px)*av; b+=(long)Color.blue(px)*av; n++;
-                    }
-                    if (n==0) continue;
-                    float alpha = aSum/(255f*n); if (alpha < 0.08f) continue;
-                    float cr = aSum>0 ? r/(float)aSum : 0, cg = aSum>0 ? g/(float)aSum : 0, cb = aSum>0 ? b/(float)aSum : 0;
-                    float lum = (0.299f*cr + 0.587f*cg + 0.114f*cb) / 255f;
-                    float strength;
-                    if (hasBg) {
-                        float dr=(cr-bgr)/255f, dg=(cg-bgg)/255f, db=(cb-bgb)/255f;
-                        float dist=(float)Math.sqrt(dr*dr+dg*dg+db*db); // 0..~1.73
-                        float fg = Math.min(1f, Math.max(0f, (dist - 0.10f) / 0.42f));
-                        // Keep internal shading so the logo stays readable, not a blob.
-                        float shade = 0.62f + 0.38f * Math.abs(lum - bgLum);
-                        strength = alpha * fg * shade;
-                    } else {
-                        // Transparent-background logo: alpha is the shape, luminance is detail.
-                        strength = alpha * (0.45f + 0.55f*lum);
-                    }
-                    strength = (float)Math.pow(strength, 0.72f); // lift mid-tones, premium contrast
-                    if (strength < 0.16f) continue;
-                    dotP.setColor(Color.argb(Math.round(70 + 185*Math.min(1f,strength)), 255, 255, 255));
-                    float rad = step * (0.16f + 0.24f*Math.min(1f,strength));
-                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, rad, dotP);
+                    int px = tmp.getPixel(Math.min(size-1,(int)((gx+0.5f)*step)),
+                                          Math.min(size-1,(int)((gy+0.5f)*step)));
+                    int al = Color.alpha(px); if (al < 40) continue;
+                    float lum = (0.299f*Color.red(px)+0.587f*Color.green(px)+0.114f*Color.blue(px)) / 255f;
+                    float strength = (al/255f) * (0.35f + 0.65f*lum);
+                    dotP.setColor(Color.argb(Math.round(70+185*strength), 255, 255, 255));
+                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(1f, step*0.42f*strength), dotP);
                 }
                 tmp.recycle();
             } else {
                 if (iconMode == 2) d.setColorFilter(new PorterDuffColorFilter(accent(), PorterDuff.Mode.SRC_IN));
-                else d.setColorFilter(null); // original icon, untouched
+                else d.setColorFilter(null);
                 d.setBounds(0, 0, size, size);
                 d.draw(c);
             }
-            // plain dot icon, no colour wash
         }
         iconCache.put(key, bmp);
         return bmp;
@@ -970,7 +939,7 @@ public class MainActivity extends Activity {
         FrameLayout iconBox = new FrameLayout(this);
         int iconSize = dp(iconSizePref);
         iconBox.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
-        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : Color.rgb(8,8,8), Color.argb(215,255,45,32), shapeRadius())); // thin red premium border
+        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : (theme == 0 ? Color.rgb(24,24,24) : Color.argb(90, 30, 30, 30)), iconBorderOn ? Color.argb(Math.round(255*iconBorderIntensity/100f),255,45,32) : cardStroke(), shapeRadius())); // controllable thin red border
         ImageView iv = new ImageView(this);
         iv.setImageBitmap(iconBitmap(a));
         int pad = dp(7);
@@ -1046,7 +1015,7 @@ public class MainActivity extends Activity {
         FrameLayout boxF = new FrameLayout(this);
         int s = dp(folderSizePref); // folder size customizable in Customize
         boxF.setLayoutParams(new LinearLayout.LayoutParams(s, s));
-        boxF.setBackground(box(cardFill(), cardStroke(), shapeRadius()));
+        boxF.setBackground(box(cardFill(), iconBorderOn ? Color.argb(Math.round(255*iconBorderIntensity/100f),255,45,32) : cardStroke(), shapeRadius()));
         GridLayout mini = new GridLayout(this);
         mini.setColumnCount(2);
         mini.setPadding(dp(5), dp(5), dp(5), dp(5));
@@ -1332,7 +1301,7 @@ public class MainActivity extends Activity {
     }
 
     // ---------- Customize ----------
-    LinearLayout optRow(LinearLayout parent, String title) {
+    ViewGroup optRow(LinearLayout parent, String title) {
         // Customization section titles in real Nothing dot-matrix font
         View t;
         if (title != null && title.matches("[A-Za-z0-9 .\\u00b7/()+\\-?:_\\u2713\\u2715]+")) {
@@ -1343,11 +1312,11 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         p.topMargin = dp(20); p.bottomMargin = dp(8); t.setLayoutParams(p);
         parent.addView(t);
-        HorizontalScrollView hsv = new HorizontalScrollView(this);
-        hsv.setHorizontalScrollBarEnabled(false);
-        LinearLayout row = new LinearLayout(this);
-        hsv.addView(row);
-        parent.addView(hsv);
+        // All options visible in 2 columns (no hidden horizontal swipe).
+        GridLayout row = new GridLayout(this);
+        row.setColumnCount(2);
+        row.setLayoutParams(new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+        parent.addView(row);
         return row;
     }
     TextView optChip(String s, boolean selected, View.OnClickListener l) {
@@ -1357,8 +1326,10 @@ public class MainActivity extends Activity {
         t.setBackground(ripple(box(selected ? Color.argb(40, Color.red(accent()), Color.green(accent()), Color.blue(accent())) : cardFill(),
                 selected ? accent() : cardStroke(), 22)));
         t.setOnClickListener(l);
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        p.setMargins(0, 0, dp(8), 0); t.setLayoutParams(p);
+        GridLayout.LayoutParams p = new GridLayout.LayoutParams();
+        p.width = 0; p.height = ViewGroup.LayoutParams.WRAP_CONTENT;
+        p.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
+        p.setMargins(0, 0, dp(8), dp(8)); t.setLayoutParams(p);
         return t;
     }
     String floatText() { return prefs.getString("floatText", ""); }
@@ -1415,23 +1386,23 @@ public class MainActivity extends Activity {
         body.setPadding(dp(20), dp(6), dp(20), dp(20));
         sv.addView(body);
         AlertDialog[] holder = new AlertDialog[1];
-        Runnable refresh = () -> { rebuild(); if (holder[0] != null) holder[0].dismiss(); customize(); };
-        LinearLayout rMode = optRow(body, "MODE (INSIDE LAUNCHER · NOVA STYLE SETTINGS)");
+        Runnable refresh = () -> { customizeScrollY = sv.getScrollY(); rebuild(); if (holder[0] != null) holder[0].dismiss(); customize(); };
+        ViewGroup rMode = optRow(body, "MODE (INSIDE LAUNCHER · NOVA STYLE SETTINGS)");
         rMode.addView(optChip("Normal · Nothing OS", mode==0, v -> { mode=0; save("mode",0); if(holder[0]!=null)holder[0].dismiss(); rebuild(); }));
         rMode.addView(optChip("> Command terminal", mode==1, v -> { mode=1; save("mode",1); if(holder[0]!=null)holder[0].dismiss(); rebuild(); }));
         rMode.addView(optChip("✥ Edit layout", editMode, v -> { mode=0; save("mode",0); editMode=true; if(holder[0]!=null)holder[0].dismiss(); rebuild(); }));
         rMode.addView(optChip("Reset layout", false, v -> { if(holder[0]!=null)holder[0].dismiss(); resetLayout(); }));
         rMode.addView(optChip("Overlay setup checklist", Settings.canDrawOverlays(this) && ClearService.instance!=null, v -> { if(holder[0]!=null)holder[0].dismiss(); overlaySetup(); }));
 
-        LinearLayout rg = optRow(body, "? FEATURE GUIDE · কোথা থেকে কী USE করবেন");
+        ViewGroup rg = optRow(body, "? FEATURE GUIDE · কোথা থেকে কী USE করবেন");
         rg.addView(optChip("? GUIDE খুলুন — সব feature কোথায়", true, v -> featureGuide()));
         TextView gnote = tv("Torch=clock double-tap · Screenshot=◎ SHOT chip / তিন আঙুল tap · Hide/Rename/Pin=app long-press · Sort/Backup/Haptic=নিচে section · Volume=volume button (ছোট curved dot, 1% step) · Modes=NORMAL/SILENT/VIBRATE · ALL VOLUMES=নিচে expand", 11, dim(), false);
         LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         gp.topMargin=dp(10); gnote.setLayoutParams(gp); body.addView(gnote);
-        LinearLayout rFloat = optRow(body, "FLOATING TEXT · MONO-র নিচে");
+        ViewGroup rFloat = optRow(body, "FLOATING TEXT · MONO-র নিচে");
         rFloat.addView(optChip(floatText().isEmpty() ? "✎ Floating text লিখুন" : "✎ " + floatText(), true, v -> { if(holder[0]!=null)holder[0].dismiss(); editFloatText(); }));
         rFloat.addView(optChip("Clear", false, v -> { prefs.edit().putString("floatText","").apply(); refresh.run(); }));
-        LinearLayout rMoto = optRow(body, "MOTO CUSTOMIZATION · PHONE SETTINGS");
+        ViewGroup rMoto = optRow(body, "MOTO CUSTOMIZATION · PHONE SETTINGS");
         rMoto.addView(optChip("Moto app খুলুন", false, v -> openMoto("com.motorola.motocare","com.motorola.ccc.notification","com.motorola.actions","com.motorola.personalize")));
         rMoto.addView(optChip("Moto Actions / Gestures", false, v -> openMoto("com.motorola.actions","com.motorola.moto")));
         rMoto.addView(optChip("Wallpaper", false, v -> openSetting(Intent.ACTION_SET_WALLPAPER)));
@@ -1444,12 +1415,12 @@ public class MainActivity extends Activity {
         TextView motoNote = tv("Moto phone হলে Moto app/Actions সরাসরি খুলবে; না থাকলে system settings-এ যাবে।", 11, dim(), false);
         LinearLayout.LayoutParams mnp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         mnp.topMargin=dp(8); motoNote.setLayoutParams(mnp); body.addView(motoNote);
-        LinearLayout r1 = optRow(body, "THEME");
+        ViewGroup r1 = optRow(body, "THEME");
         for (int i = 0; i < 4; i++) {
             final int idx = i;
             r1.addView(optChip(THEME_NAMES[i], theme == i, v -> { theme = idx; save("theme", theme); refresh.run(); }));
         }
-        LinearLayout r2 = optRow(body, "ACCENT COLOR");
+        ViewGroup r2 = optRow(body, "ACCENT COLOR");
         for (int i = 0; i < ACCENTS.length; i++) {
             final int idx = i;
             View sw = new View(this);
@@ -1464,7 +1435,7 @@ public class MainActivity extends Activity {
             });
             r2.addView(sw);
         }
-        LinearLayout r3 = optRow(body, "WALLPAPER");
+        ViewGroup r3 = optRow(body, "WALLPAPER");
         r3.addView(optChip("🖼 Gallery photo", wallMode == 1, v -> pickWallpaper(holder)));
         for (int i = 0; i < BUILTIN_WALLS.length; i++) {
             final int idx = i;
@@ -1493,19 +1464,34 @@ public class MainActivity extends Activity {
         });
         body.addView(seek);
 
-        LinearLayout r4 = optRow(body, "ICON STYLE");
+        ViewGroup r4 = optRow(body, "ICON STYLE");
         String[] iconModes = {"Nothing dot mono", "Original", "Accent tint"}; // v15 toggle, all apps+folders
         for (int i = 0; i < 3; i++) {
             final int idx = i;
             r4.addView(optChip(iconModes[i], iconMode == i, v -> { iconMode = idx; save("iconMode", idx); iconCache.clear(); refresh.run(); }));
         }
-        LinearLayout r5 = optRow(body, "ICON SHAPE");
+        ViewGroup r5 = optRow(body, "ICON SHAPE");
         String[] shapes = {"Circle", "Squircle", "Square"};
         for (int i = 0; i < 3; i++) {
             final int idx = i;
             r5.addView(optChip(shapes[i], iconShape == i, v -> { iconShape = idx; save("iconShape", idx); refresh.run(); }));
         }
-        LinearLayout rRed = optRow(body, "RED TOUCH ON B&W APPS · HACKER VIBE");
+        ViewGroup rBorder = optRow(body, "APP ICON RED BORDER · চারো কিনারে লাল বর্ডার");
+        rBorder.addView(optChip("Red border " + (iconBorderOn ? "ON" : "OFF"), iconBorderOn, v -> { iconBorderOn=!iconBorderOn; saveB("iconBorderOn",iconBorderOn); refresh.run(); }));
+        int[] bLevels={25,50,75,100}; String[] bNames={"Border Low","Border Mid","Border High","Border Full"};
+        for(int i=0;i<4;i++){final int lv=bLevels[i];
+            rBorder.addView(optChip(bNames[i], iconBorderOn && iconBorderIntensity==lv, v->{iconBorderOn=true;iconBorderIntensity=lv;saveB("iconBorderOn",true);save("iconBorderIntensity",lv);refresh.run();}));}
+        TextView borderTitle=tv("RED BORDER INTENSITY  "+iconBorderIntensity+"%",11,dim(),true);
+        LinearLayout.LayoutParams btp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        btp.topMargin=dp(14); borderTitle.setLayoutParams(btp); body.addView(borderTitle);
+        SeekBar borderSeek=new SeekBar(this); borderSeek.setMax(100); borderSeek.setProgress(iconBorderIntensity);
+        borderSeek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+            public void onProgressChanged(SeekBar sb,int prog,boolean user){iconBorderIntensity=prog;borderTitle.setText("RED BORDER INTENSITY  "+prog+"%");}
+            public void onStartTrackingTouch(SeekBar sb){}
+            public void onStopTrackingTouch(SeekBar sb){iconBorderOn=iconBorderIntensity>0;saveB("iconBorderOn",iconBorderOn);save("iconBorderIntensity",iconBorderIntensity);customizeScrollY=sv.getScrollY();rebuild();if(holder[0]!=null)holder[0].dismiss();customize();}
+        });
+        body.addView(borderSeek);
+        ViewGroup rRed = optRow(body, "RED TOUCH ON B&W APPS · HACKER VIBE");
         rRed.addView(optChip("Red touch " + (redTouch ? "ON" : "OFF"), redTouch, v -> { redTouch=!redTouch; saveB("redTouch",redTouch); iconCache.clear(); refresh.run(); }));
         int[] redLevels={15,35,60,90}; String[] redNames={"Intensity Low","Intensity Mid","Intensity High","Intensity Max"};
         for(int i=0;i<4;i++){final int lv=redLevels[i];
@@ -1520,30 +1506,30 @@ public class MainActivity extends Activity {
             public void onStopTrackingTouch(SeekBar sb){redTouch=redIntensity>0;saveB("redTouch",redTouch);save("redIntensity",redIntensity);iconCache.clear();rebuild();}
         });
         body.addView(redSeek);
-        LinearLayout r6 = optRow(body, "COLUMNS");
+        ViewGroup r6 = optRow(body, "COLUMNS");
         for (int c = 3; c <= 5; c++) {
             final int cc = c;
             r6.addView(optChip(c + " apps", cols == c, v -> { cols = cc; save("cols", cc); refresh.run(); }));
         }
-        LinearLayout r7 = optRow(body, "SHOW / HIDE");
+        ViewGroup r7 = optRow(body, "SHOW / HIDE");
         r7.addView(optChip("App names " + (showLabels ? "ON" : "OFF"), showLabels, v -> { showLabels = !showLabels; saveB("labels", showLabels); refresh.run(); }));
         r7.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
-        LinearLayout r8 = optRow(body, "FOLDERS & SYSTEM");
+        ViewGroup r8 = optRow(body, "FOLDERS & SYSTEM");
         r8.addView(optChip("+ New folder", false, v -> { if (holder[0] != null) holder[0].dismiss(); newFolder(null); }));
         r8.addView(optChip("Set default launcher", false, v -> setDefault()));
 
-        LinearLayout r9 = optRow(body, "TOP WIDGET");
+        ViewGroup r9 = optRow(body, "TOP WIDGET");
         String[] widgetStyles = {"Glass", "Nothing", "Hacker", "Minimal"};
         for (int i = 0; i < 4; i++) { final int idx = i;
             r9.addView(optChip(widgetStyles[i], widgetStyle == i, v -> { widgetStyle = idx; save("widgetStyle", idx); refresh.run(); })); }
         r9.addView(optChip("Widget " + (showWidget ? "ON" : "OFF"), showWidget, v -> { showWidget = !showWidget; saveB("showWidget", showWidget); refresh.run(); }));
-        LinearLayout r11 = optRow(body, "LOCK SCREEN + HOME WALLPAPER");
+        ViewGroup r11 = optRow(body, "LOCK SCREEN + HOME WALLPAPER");
         String[] targets = {"Home + Lock", "Home only", "Lock only"};
         for (int i = 0; i < 3; i++) { final int idx = i;
             r11.addView(optChip(targets[i], wallTarget == i, v -> { wallTarget = idx; save("wallTarget", idx); refresh.run(); })); }
         r11.addView(optChip("Apply wallpaper now", false, v -> applyLockWallpaper()));
         r11.addView(optChip("Lock settings", false, v -> openSettings(Settings.ACTION_SECURITY_SETTINGS)));
-        LinearLayout r12 = optRow(body, "HOME: FOLDERS & SIZE");
+        ViewGroup r12 = optRow(body, "HOME: FOLDERS & SIZE");
         r12.addView(optChip("4 folders " + (autoFolders ? "ON" : "OFF"), autoFolders, v -> { autoFolders = !autoFolders; saveB("autoFolders", autoFolders); refresh.run(); }));
         r12.addView(optChip("Search " + (showSearch ? "ON" : "OFF"), showSearch, v -> { showSearch = !showSearch; saveB("showSearch", showSearch); refresh.run(); }));
         r12.addView(optChip("Pinned " + (showPinned ? "ON" : "OFF"), showPinned, v -> { showPinned = !showPinned; saveB("showPinned", showPinned); refresh.run(); }));
@@ -1556,17 +1542,17 @@ public class MainActivity extends Activity {
         for (int i = 0; i < 3; i++) { final int sz = clockSizes[i];
             r12.addView(optChip(clockSizeNames[i], clockSizePref == sz, v -> { clockSizePref = sz; save("clockSize", sz); refresh.run(); })); }
 
-        LinearLayout rc = optRow(body, "CLOCK (HOME + LOCK WALLPAPER)");
+        ViewGroup rc = optRow(body, "CLOCK (HOME + LOCK WALLPAPER)");
         String[] clockStyles = {"Nothing dot clock", "Minimal clock", "Hacker clock"};
         for (int i = 0; i < 3; i++) { final int idx = i;
             rc.addView(optChip(clockStyles[i], clockStyle == idx, v -> { clockStyle = idx; save("clockStyle", idx); refresh.run(); })); }
         rc.addView(optChip("Seconds " + (clockSeconds ? "ON" : "OFF"), clockSeconds, v -> { clockSeconds = !clockSeconds; saveB("clockSeconds", clockSeconds); refresh.run(); }));
         rc.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
-        TextView note = tv("v19: lock swipe left-right glass + Nothing notifications. Guide shudhu Customize-e (home top-e nei). Volume = choto slightly-curved dot panel, NORMAL/SILENT/VIBRATE modes, ALL VOLUMES niche expand, auto-close fast. Clock details choto, all text Nothing dot/mono. Pinned upore, folders tar niche.", 11, dim(), false);
+        TextView note = tv("Pinned উপরে, folders তার নিচে, সব app serial। Icon = আগের v15 dot style। Red border উপরের ICON section থেকে ON/OFF + intensity বদলানো যাবে।", 11, dim(), false);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         np.topMargin = dp(16); note.setLayoutParams(np); body.addView(note);
 
-        LinearLayout rf = optRow(body, "FOLDER CUSTOMIZATION");
+        ViewGroup rf = optRow(body, "FOLDER CUSTOMIZATION");
         String[] folderNames = {"Social","Chat","Media","Games"};
         for (String fn : folderNames) {
             boolean on = prefs.getBoolean("showFolder_" + fn, true);
@@ -1575,13 +1561,13 @@ public class MainActivity extends Activity {
             }));
         }
         rf.addView(optChip("+ New folder", false, v -> { if (holder[0] != null) holder[0].dismiss(); newFolder(null); }));
-        LinearLayout rf2 = optRow(body, "FOLDER SIZE");
+        ViewGroup rf2 = optRow(body, "FOLDER SIZE");
         int[] folderSizes = {40, 46, 54};
         String[] folderSizeNames = {"Folder S", "Folder M", "Folder L"};
         for (int i = 0; i < 3; i++) { final int sz = folderSizes[i];
             rf2.addView(optChip(folderSizeNames[i], folderSizePref == sz, v -> { folderSizePref = sz; save("folderSize", sz); refresh.run(); })); }
 
-        LinearLayout ro = optRow(body, "OVERLAY: SHUTTER / VOLUME / LOCK (v13 · NO ISLAND)");
+        ViewGroup ro = optRow(body, "VOLUME PANEL + LOCK SCREEN");
         ro.addView(optChip("Overlay " + (overlayEnabled ? "ON" : "OFF"), overlayEnabled, v -> {
             if (!overlayEnabled && !Settings.canDrawOverlays(this)) {
                 if (holder[0] != null) holder[0].dismiss();
@@ -1611,7 +1597,7 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Stuck overlay removed. Overlay abar ON korun Customize theke", Toast.LENGTH_LONG).show();
             if (holder[0] != null) holder[0].dismiss();
         }));
-        LinearLayout ro2 = optRow(body, "OVERLAY SETUP & PREVIEW");
+        ViewGroup ro2 = optRow(body, "OVERLAY SETUP & PREVIEW");
         ro2.addView(optChip("Setup permissions", Settings.canDrawOverlays(this) && ClearService.instance != null,
                 v -> { if (holder[0] != null) holder[0].dismiss(); overlaySetup(); }));
         ro2.addView(optChip("Preview volume", false, v -> {
@@ -1628,7 +1614,7 @@ public class MainActivity extends Activity {
         }));
 
 
-        LinearLayout r14 = optRow(body, "V15 · NOTHING LANGUAGE / BATTERY / VOLUME");
+        ViewGroup r14 = optRow(body, "TEXT / BATTERY / VOLUME SIZE");
         r14.addView(optChip("Nothing language " + (nothingLanguage?"ON":"OFF"), nothingLanguage, v->{nothingLanguage=!nothingLanguage;saveB("nothingLanguage",nothingLanguage);prefs.edit().putBoolean("lockNothingText",nothingLanguage).apply();refresh.run();}));
         r14.addView(optChip("Battery saver " + (batterySaver?"ON":"OFF"), batterySaver, v->{batterySaver=!batterySaver;saveB("batterySaver",batterySaver);refresh.run();}));
         int[] labSizes={10,12,14}; String[] labNames={"Label S","Label M","Label L"};
@@ -1638,7 +1624,7 @@ public class MainActivity extends Activity {
         TextView bnote=tv("Battery saver ON thakle rain animation bondho, clock 1 minute por por update, app rescan 5 minute, overlay polling nei (event-driven).",11,dim(),false);
         LinearLayout.LayoutParams bnp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         bnp.topMargin=dp(12); bnote.setLayoutParams(bnp); body.addView(bnote);
-        LinearLayout rv16 = optRow(body, "SORT / BACKUP / HAPTIC / GESTURES");
+        ViewGroup rv16 = optRow(body, "SORT / BACKUP / HAPTIC / GESTURES");
         rv16.addView(optChip("◎ Screenshot now", false, v->{if(holder[0]!=null)holder[0].dismiss(); takeScreenshot();}));
         rv16.addView(optChip("Torch ON/OFF (clock double-tap)", torchOn, v->toggleTorch()));
         rv16.addView(optChip("Haptic " + (haptics?"ON":"OFF"), haptics, v->{haptics=!haptics;saveB("haptics",haptics);refresh.run();}));
@@ -1651,12 +1637,12 @@ public class MainActivity extends Activity {
         TextView v16note=tv("কোথা থেকে কী: Torch=widget double-tap · Customize=widget long-press · Hide/Rename/Pin=app long-press · Search Enter=first result · Volume button=choto curved dot panel (1% step) · Modes NORMAL/SILENT/VIBRATE · ALL VOLUMES niche expand. Guide shudhu Customize-e.",11,dim(),false);
         LinearLayout.LayoutParams v16p=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         v16p.topMargin=dp(12); v16note.setLayoutParams(v16p); body.addView(v16note);
-        LinearLayout rh = optRow(body, "HACKER CUSTOMIZATION");
+        ViewGroup rh = optRow(body, "HACKER CUSTOMIZATION");
         rh.addView(optChip("Matrix rain " + (hackerRain ? "ON" : "OFF"), hackerRain, v -> { hackerRain = !hackerRain; saveB("hackerRain", hackerRain); refresh.run(); }));
         rh.addView(optChip("Scanlines " + (hackerScan ? "ON" : "OFF"), hackerScan, v -> { hackerScan = !hackerScan; saveB("hackerScan", hackerScan); refresh.run(); }));
         rh.addView(optChip("Terminal text " + (hackerTerm ? "ON" : "OFF"), hackerTerm, v -> { hackerTerm = !hackerTerm; saveB("hackerTerm", hackerTerm); refresh.run(); }));
         rh.addView(optChip("Seconds clock " + (hackerSeconds ? "ON" : "OFF"), hackerSeconds, v -> { hackerSeconds = !hackerSeconds; saveB("hackerSeconds", hackerSeconds); refresh.run(); }));
-        LinearLayout rh2 = optRow(body, "HACKER COLOR & RAIN DENSITY");
+        ViewGroup rh2 = optRow(body, "HACKER COLOR & RAIN DENSITY");
         String[] hcols = {"Green", "Cyan", "Amber", "Red"};
         for (int i = 0; i < 4; i++) { final int idx = i;
             rh2.addView(optChip(hcols[i], hackerColor == i, v -> { hackerColor = idx; save("hackerColor", idx); iconCache.clear(); refresh.run(); })); }
@@ -1667,6 +1653,7 @@ public class MainActivity extends Activity {
         holder[0] = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle("ALL CUSTOMIZATION · MONO").setView(sv)
                 .setPositiveButton("Done", null).show();
+        if (customizeScrollY > 0) sv.post(() -> sv.scrollTo(0, customizeScrollY));
     }
     void refreshOverlayService() {
         // Direct call when the service is alive: an intent via startService
@@ -1685,21 +1672,21 @@ public class MainActivity extends Activity {
         AlertDialog[] holder = new AlertDialog[1];
         TextView intro = tv("Top shutter/control bar nei. Volume button-e choto Mono volume, lock-e shudhu Nothing dot clock. 2ta permission ON kore test korun:", 12, dim(), false);
         body.addView(intro);
-        LinearLayout r1 = optRow(body, "1 · DISPLAY OVER OTHER APPS  " + (overlay ? "ON ✓" : "OFF ✕"));
+        ViewGroup r1 = optRow(body, "1 · DISPLAY OVER OTHER APPS  " + (overlay ? "ON ✓" : "OFF ✕"));
         r1.addView(optChip(overlay ? "✓ Allowed" : "Allow now", overlay, v -> {
             prefs.edit().putBoolean("pendingOverlaySetup", true).apply();
             if (holder[0] != null) holder[0].dismiss();
             try { startActivity(new Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:" + getPackageName()))); }
             catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
         }));
-        LinearLayout r2 = optRow(body, "2 · ACCESSIBILITY · MONO LAUNCHER  " + (access ? "ON ✓" : "OFF ✕"));
+        ViewGroup r2 = optRow(body, "2 · ACCESSIBILITY · MONO LAUNCHER  " + (access ? "ON ✓" : "OFF ✕"));
         r2.addView(optChip(access ? "✓ ON" : "Open Accessibility", access, v -> {
             prefs.edit().putBoolean("pendingOverlaySetup", true).apply();
             if (holder[0] != null) holder[0].dismiss();
             try { startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)); }
             catch (Exception e) { startActivity(new Intent(Settings.ACTION_SETTINGS)); }
         }));
-        LinearLayout r3 = optRow(body, "3 · TURN ON + TEST");
+        ViewGroup r3 = optRow(body, "3 · TURN ON + TEST");
         r3.addView(optChip("Overlay " + (overlayEnabled ? "ON" : "OFF"), overlayEnabled, v -> {
             if (!Settings.canDrawOverlays(this)) { Toast.makeText(this, "Age step 1 Allow korun", Toast.LENGTH_LONG).show(); return; }
             overlayEnabled = !overlayEnabled; saveB("overlayEnabled", overlayEnabled);
