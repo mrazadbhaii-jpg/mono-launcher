@@ -39,7 +39,7 @@ public class LockActivity extends Activity {
     GradientDrawable box(int fill,int stroke,int r){GradientDrawable g=new GradientDrawable();g.setColor(fill);g.setCornerRadius(dp(r));if(stroke!=0)g.setStroke(dp(1),stroke);return g;}
     TextView tv(String s,float size,int color,boolean bold){
         TextView t=new TextView(this);t.setText(nothingText()?s.toUpperCase(Locale.ENGLISH):s);
-        t.setTextSize(size);t.setTextColor(color);t.setTypeface(bold?Typeface.DEFAULT_BOLD:Typeface.DEFAULT);
+        t.setTextSize(size);t.setTextColor(color);t.setTypeface(bold?Typeface.create(Typeface.MONOSPACE, Typeface.BOLD):Typeface.MONOSPACE);
         if(nothingText())t.setLetterSpacing(0.22f);return t;
     }
 

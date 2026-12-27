@@ -97,7 +97,7 @@ public class MainActivity extends Activity {
     boolean showRecent, showDock, haptics, launchAnim; int sortMode; long lastWidgetTap=0; App firstSearchApp;
     LinearLayout recentBox; GridLayout recentRow;
     LinearLayout allAppsBox;
-    DotClockView dotClock; TextView ampmTv;
+    DotClockView dotClock; DotTextView ampmTv;
     int folderSizePref;
     int hackerColor, hackerDensity;
     boolean searchOpen = false;
@@ -107,7 +107,7 @@ public class MainActivity extends Activity {
     SharedPreferences prefs;
     LinearLayout root, pinnedBox, folderBox, autoBox;
     GridLayout grid, folderGrid, autoGrid, pinnedRow;
-    TextView clock, dateTv, batteryTv;
+    TextView clock; DotTextView dateTv, batteryTv;
     View countTv; DotTextView countDot;
     EditText search;
     List<App> apps = new ArrayList<>();
@@ -131,8 +131,8 @@ public class MainActivity extends Activity {
         return theme == 0 ? Color.rgb(255,45,32) : fg();
     }
     Typeface font(boolean bold) {
-        if (theme == 1) return Typeface.create(Typeface.MONOSPACE, bold ? Typeface.BOLD : Typeface.NORMAL);
-        return Typeface.create(bold ? "sans-serif-condensed" : "sans-serif", bold ? Typeface.BOLD : Typeface.NORMAL);
+        // v18: all launcher text in Nothing dot/mono style
+        return Typeface.create(Typeface.MONOSPACE, bold ? Typeface.BOLD : Typeface.NORMAL);
     }
     int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
     GradientDrawable box(int fill, int stroke, int radius) {
@@ -307,7 +307,7 @@ public class MainActivity extends Activity {
             if (clock != null) clock.setText(time12);
             if (dotClock != null) dotClock.setTime(time12);
             if (ampmTv != null) ampmTv.setText(new SimpleDateFormat("a", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH) + "  ●");
-            if (dateTv != null) dateTv.setText(new SimpleDateFormat("EEE  dd MMM yyyy", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH));
+            if (dateTv != null) dateTv.setText(new SimpleDateFormat("EEE dd MMM", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH));
             if (batteryTv != null) batteryTv.setText(batteryText());
             handler.postDelayed(this, (clockSeconds || (theme == 1 && hackerSeconds)) ? 1000 : (batterySaver ? 60000 : 30000));
         }};
@@ -503,7 +503,7 @@ public class MainActivity extends Activity {
         dpp.setMargins(dp(6), 0, 0, 0); dot.setLayoutParams(dpp);
         top.addView(dot);
         top.addView(new View(this), new LinearLayout.LayoutParams(0, 1, 1));
-        batteryTv = tv(batteryText(), 12, dim(), true);
+        batteryTv = new DotTextView(this, batteryText(), dim(), dp(11), false);
         top.addView(batteryTv);
         TextView themeBtn = chip(THEME_NAMES[theme] + "  ◐", v -> {
             theme = (theme + 1) % 4; save("theme", theme);
@@ -524,7 +524,7 @@ public class MainActivity extends Activity {
         widget.setBackground(box(wFill, wStroke, theme == 1 ? 8 : 28));
         LinearLayout.LayoutParams wp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         wp.topMargin = dp(22); widget.setLayoutParams(wp);
-        TextView greet = tv(greeting(), 11, accent(), true); greet.setLetterSpacing(0.25f);
+        DotTextView greet = new DotTextView(this, greeting(), accent(), dp(10), false);
         widget.addView(greet);
         clock = tv("00:00", theme == 1 ? Math.min(clockSizePref, 56) : clockSizePref, fg(), clockStyle == 1);
         if (clockStyle == 0) { // Nothing OS dot-matrix style clock
@@ -543,7 +543,7 @@ public class MainActivity extends Activity {
         dcp.topMargin = dp(8); dcp.bottomMargin = dp(6); dotClock.setLayoutParams(dcp);
         widget.addView(dotClock);
         widget.addView(clock);
-        ampmTv = tv("", 12, accent(), true); ampmTv.setLetterSpacing(0.3f);
+        ampmTv = new DotTextView(this, "", accent(), dp(10), false);
         widget.addView(ampmTv);
         LinearLayout dateRow = new LinearLayout(this); dateRow.setGravity(Gravity.CENTER_VERTICAL);
         View dot2 = new View(this);
@@ -551,12 +551,12 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams dp2 = new LinearLayout.LayoutParams(dp(8), dp(8));
         dp2.setMargins(0, 0, dp(8), 0); dot2.setLayoutParams(dp2);
         dateRow.addView(dot2);
-        dateTv = tv("", 12, dim(), true); dateTv.setLetterSpacing(0.2f);
+        dateTv = new DotTextView(this, "", dim(), dp(10), false);
         dateRow.addView(dateTv);
         widget.addView(dateRow);
-        TextView stats = tv(storageText(), 11, dim(), false);
+        DotTextView stats = new DotTextView(this, storageText(), dim(), dp(9), false);
         LinearLayout.LayoutParams stp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        stp.topMargin = dp(10); stats.setLayoutParams(stp);
+        stp.topMargin = dp(6); stats.setLayoutParams(stp);
         widget.addView(stats);
         if (theme == 1 && hackerTerm) {
             TextView term = tv("> whoami\n  azad@mono:~$ ./launcher --premium\n> apps_sorted ✓  stable ✓", 11, dim(), false);
@@ -577,7 +577,7 @@ public class MainActivity extends Activity {
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         search.setOnEditorActionListener((v,a,e)->{ if(firstSearchApp!=null) launch(firstSearchApp); return true; });
         search.setOnFocusChangeListener((v, has) -> searchOpen = has);
-        search.setHintTextColor(dim()); search.setTextColor(fg()); search.setTextSize(15);
+        search.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)); search.setHintTextColor(dim()); search.setTextColor(fg()); search.setTextSize(15);
         search.setTypeface(font(false)); search.setSingleLine(true);
         search.setPadding(dp(18), dp(15), dp(18), dp(15));
         search.setBackground(box(cardFill(), cardStroke(), theme == 1 ? 6 : 26));
@@ -600,7 +600,6 @@ public class MainActivity extends Activity {
         hsv.setHorizontalScrollBarEnabled(false);
         LinearLayout actions = new LinearLayout(this);
         actions.addView(chip("✦ CUSTOMIZE", v -> customize()));
-        actions.addView(chip("? GUIDE · কোথা থেকে কী", v -> featureGuide()));
         actions.addView(chip("> COMMAND", v -> { mode=1; save("mode",1); rebuild(); }));
         actions.addView(chip(editMode ? "✓ DONE EDIT" : "✥ EDIT LAYOUT", v -> { editMode=!editMode; rebuild(); if(editMode) Toast.makeText(this,"Drag anywhere · pinch = size+rotate · tap = sliders",Toast.LENGTH_LONG).show(); }));
         actions.addView(chip("SET DEFAULT", v -> setDefault()));
@@ -1109,11 +1108,8 @@ public class MainActivity extends Activity {
         try {
             StatFs st = new StatFs(Environment.getDataDirectory().getPath());
             long free = st.getAvailableBytes() / (1024L*1024*1024);
-            long total = st.getTotalBytes() / (1024L*1024*1024);
-            String alarm=""; try{ AlarmManager am=(AlarmManager)getSystemService(ALARM_SERVICE); if(am!=null&&am.getNextAlarmClock()!=null) alarm="   ·   Alarm "+new SimpleDateFormat("h:mm a",Locale.ENGLISH).format(new Date(am.getNextAlarmClock().getTriggerTime())); }catch(Exception ignored){}
-            String ram=""; try{ ActivityManager am2=(ActivityManager)getSystemService(ACTIVITY_SERVICE); ActivityManager.MemoryInfo mi=new ActivityManager.MemoryInfo(); am2.getMemoryInfo(mi); ram="   ·   RAM "+(mi.availMem/(1024L*1024))+" MB free"; }catch(Exception ignored){}
-            return "Battery " + batteryText() + (batteryCharging()?" charging":"") + "   ·   Storage " + free + " GB free / " + total + " GB" + ram + alarm;
-        } catch (Exception e) { return "Battery " + batteryText(); }
+            return "BAT " + batteryText() + "  " + free + "GB FREE";
+        } catch (Exception e) { return "BAT " + batteryText(); }
     }
     // ---------- Auto folders: every app sorted below automatically ----------
     String categoryOf(App a) {
@@ -1258,13 +1254,14 @@ public class MainActivity extends Activity {
         "• Customize: widget long-press, অথবা ✦ CUSTOMIZE chip\n" +
         "• Hide / Rename app: app-এ long-press → Hide / Rename\n" +
         "• Pin app: app long-press → Pin (উপরে PINNED-এ থাকবে)\n" +
-        "• Recent apps: PINNED/FOLDERS-এর নিচে RECENT row (Customize → V17 থেকে ON/OFF)\n" +
-        "• Sort: Customize → V17 → Sort A-Z / Most used / Recent\n" +
+        "• Recent apps: PINNED/FOLDERS-এর নিচে RECENT row (Customize → V18 থেকে ON/OFF)\n" +
+        "• Sort: Customize → V18 → Sort A-Z / Most used / Recent\n" +
         "• Search: উপরের search bar, Enter = প্রথম result, fuzzy search চলে\n" +
-        "• Backup/Restore: Customize → V17 → Backup (copy) / Restore (clipboard)\n" +
-        "• Haptic / Animation: Customize → V17 → ON/OFF\n" +
-        "• Volume: volume button → curved dot panel, +/- = 1% করে, ALL VOLUMES-এ Media/Ring/Alarm/Notification/Call\n" +
-        "• Vibration: volume panel-এর একদম উপরে ≋ VIBRATION button\n" +
+        "• Backup/Restore: Customize → V18 → Backup (copy) / Restore (clipboard)\n" +
+        "• Haptic / Animation: Customize → V18 → ON/OFF\n" +
+        "• Volume: volume button → ছোট curved dot panel, +/- = 1% করে\n" +
+        "• Modes: volume panel-এ NORMAL / SILENT / VIBRATE\n" +
+        "• ALL VOLUMES: volume panel-এর নিচে চাপলে Media/Ring/Alarm/Notification/Call খুলবে\n" +
         "• Edit layout: ✥ EDIT LAYOUT → drag / pinch / tap sliders\n" +
         "• Command mode: > COMMAND chip → /help লিখুন\n" +
         "• Lock clock: screen lock করলে Nothing dot clock, swipe up = আসল password";
@@ -1288,7 +1285,7 @@ public class MainActivity extends Activity {
 
         LinearLayout rg = optRow(body, "? FEATURE GUIDE · কোথা থেকে কী USE করবেন");
         rg.addView(optChip("? GUIDE খুলুন — সব feature কোথায়", true, v -> featureGuide()));
-        TextView gnote = tv("Torch=widget double-tap · Hide/Rename/Pin=app long-press · Recent/Sort/Backup/Haptic=নিচে V17 section · Volume=volume button (curved dot, 1% step, ALL VOLUMES) · Vibration=volume panel-এর উপরে", 11, dim(), false);
+        TextView gnote = tv("Torch=widget double-tap · Hide/Rename/Pin=app long-press · Recent/Sort/Backup/Haptic=নিচে V18 section · Volume=volume button (ছোট curved dot, 1% step) · Modes=NORMAL/SILENT/VIBRATE · ALL VOLUMES=নিচে expand", 11, dim(), false);
         LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         gp.topMargin=dp(10); gnote.setLayoutParams(gp); body.addView(gnote);
         LinearLayout r1 = optRow(body, "THEME");
@@ -1409,7 +1406,7 @@ public class MainActivity extends Activity {
             rc.addView(optChip(clockStyles[i], clockStyle == idx, v -> { clockStyle = idx; save("clockStyle", idx); refresh.run(); })); }
         rc.addView(optChip("Seconds " + (clockSeconds ? "ON" : "OFF"), clockSeconds, v -> { clockSeconds = !clockSeconds; saveB("clockSeconds", clockSeconds); refresh.run(); }));
         rc.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
-        TextView note = tv("v17: bottom dock (Call/Camera/Search/Settings long bar) permanently removed. Volume = curved dot-dot panel, +/- 1% step, ALL VOLUMES (Media/Ring/Alarm/Notification/Call), vibration toggle on top. Feature guide: home ? GUIDE chip. Pinned upore, folders tar niche, lock-e shudhu Nothing dot clock.", 11, dim(), false);
+        TextView note = tv("v18: guide shudhu Customize-e (home top-e nei). Volume = choto slightly-curved dot panel, NORMAL/SILENT/VIBRATE modes, ALL VOLUMES niche expand, auto-close fast. Clock details choto, all text Nothing dot/mono. Pinned upore, folders tar niche.", 11, dim(), false);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         np.topMargin = dp(16); note.setLayoutParams(np); body.addView(note);
 
@@ -1485,7 +1482,7 @@ public class MainActivity extends Activity {
         TextView bnote=tv("Battery saver ON thakle rain animation bondho, clock 1 minute por por update, app rescan 5 minute, overlay polling nei (event-driven).",11,dim(),false);
         LinearLayout.LayoutParams bnp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         bnp.topMargin=dp(12); bnote.setLayoutParams(bnp); body.addView(bnote);
-        LinearLayout rv16 = optRow(body, "V17 · RECENT / SORT / BACKUP / HAPTIC (GUIDE: ? GUIDE chip)");
+        LinearLayout rv16 = optRow(body, "V18 · RECENT / SORT / BACKUP / HAPTIC");
         rv16.addView(optChip("Recent row " + (showRecent?"ON":"OFF"), showRecent, v->{showRecent=!showRecent;saveB("showRecent",showRecent);refresh.run();}));
         rv16.addView(optChip("Haptic " + (haptics?"ON":"OFF"), haptics, v->{haptics=!haptics;saveB("haptics",haptics);refresh.run();}));
         rv16.addView(optChip("Launch animation " + (launchAnim?"ON":"OFF"), launchAnim, v->{launchAnim=!launchAnim;saveB("launchAnim",launchAnim);refresh.run();}));
@@ -1494,7 +1491,7 @@ public class MainActivity extends Activity {
         rv16.addView(optChip("Unhide all apps ("+hiddenApps().size()+")", false, v->{prefs.edit().remove("hiddenApps").apply();refresh.run();}));
         rv16.addView(optChip("Backup settings (copy)", false, v->backupSettings()));
         rv16.addView(optChip("Restore settings (clipboard)", false, v->{if(holder[0]!=null)holder[0].dismiss();restoreSettings();}));
-        TextView v16note=tv("কোথা থেকে কী: Torch=widget double-tap · Customize=widget long-press · Hide/Rename/Pin=app long-press · Search Enter=first result · Volume button=curved dot panel (1% step) · Vibration=volume panel top. Bottom dock v17-te permanently removed.",11,dim(),false);
+        TextView v16note=tv("কোথা থেকে কী: Torch=widget double-tap · Customize=widget long-press · Hide/Rename/Pin=app long-press · Search Enter=first result · Volume button=choto curved dot panel (1% step) · Modes NORMAL/SILENT/VIBRATE · ALL VOLUMES niche expand. Guide shudhu Customize-e.",11,dim(),false);
         LinearLayout.LayoutParams v16p=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         v16p.topMargin=dp(12); v16note.setLayoutParams(v16p); body.addView(v16note);
         LinearLayout rh = optRow(body, "HACKER CUSTOMIZATION");
@@ -1907,7 +1904,7 @@ public class MainActivity extends Activity {
         }
         void setText(String t) { text = t == null ? "" : t.toUpperCase(Locale.ENGLISH); requestLayout(); invalidate(); }
         String shown() {
-            String t = text.replaceAll("[^A-Z0-9 \\./>\\-\\+:_]", " ").trim();
+            String t = text.replaceAll("[^A-Z0-9 \\./>\\-\\+:_\\%]", " ").trim();
             if (center && t.length() > 13) t = t.substring(0, 12).trim() + ".";
             return t.isEmpty() ? " " : t;
         }
@@ -1979,6 +1976,7 @@ public class MainActivity extends Activity {
             case '7': return new String[]{"11111","00001","00010","00100","01000","01000","01000"};
             case '8': return new String[]{"01110","10001","10001","01110","10001","10001","01110"};
             case '9': return new String[]{"01110","10001","10001","01111","00001","00010","01100"};
+            case '%': return new String[]{"11001","11010","00010","00100","01000","01011","10011"};
             case '.': return new String[]{"00000","00000","00000","00000","00000","01100","01100"};
             case '-': return new String[]{"00000","00000","00000","01110","00000","00000","00000"};
             case '/': return new String[]{"00001","00010","00010","00100","01000","01000","10000"};
