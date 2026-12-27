@@ -86,6 +86,7 @@ public class ClearService extends AccessibilityService {
         catch (Exception ignored) {}
     }
     // Back-compat no-ops (Clear All permanently removed, never shows).
+    public void lockNow(){ try{ performGlobalAction(GLOBAL_ACTION_LOCK_SCREEN); }catch(Exception ignored){} }
     public void hideOverlay() {}
     public void clearAll() {}
 

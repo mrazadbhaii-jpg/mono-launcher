@@ -664,7 +664,7 @@ public class MainActivity extends Activity {
         applyTransform(pinnedBox, "section:pinned");
         applyTransform(folderBox, "section:folders");
         applyTransform(allAppsBox, "section:allapps");
-        TextView foot = tv("Mono Launcher v20 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v21 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
@@ -1250,25 +1250,39 @@ public class MainActivity extends Activity {
     }
     void featureGuide() {
         String g =
-        "FEATURE GUIDE — কোথা থেকে কী use করবেন\n\n" +
+        "★ MONO AMAZING FEATURES — কোথা থেকে কী use করবেন\n\n" +
+        "• RECENT TOP: search/use করা app RECENT-এর সবার উপরে উঠে আসবে (pinned-এর পরেই, 2 row)\n" +
+        "• Volume: volume button → লম্বা vertical dot panel; হালকা press = 1%, ধরে রাখলে fast বাড়বে/কমবে\n" +
+        "• Mode button: volume panel-এর উপরে একটাই button — tap করলেই NORMAL → VIBRATE → SILENT\n" +
+        "• SETTINGS · ALL VOLUMES: volume panel-এর নিচে চাপলে Media/Ring/Alarm/Notification/Call\n" +
+        "• Lock: কালো Nothing dot clock, নিচের লাল dot টেনে ডান দিকে নিলেই আসল password; notification card-ও দেখাবে\n" +
         "• Torch: উপরের clock widget-এ double-tap\n" +
         "• Customize: widget long-press, অথবা ✦ CUSTOMIZE chip\n" +
-        "• Hide / Rename app: app-এ long-press → Hide / Rename\n" +
-        "• Pin app: app long-press → Pin (উপরে PINNED-এ থাকবে)\n" +
-        "• Recent apps: PINNED/FOLDERS-এর নিচে RECENT row (Customize → V18 থেকে ON/OFF)\n" +
-        "• Sort: Customize → V18 → Sort A-Z / Most used / Recent\n" +
-        "• Search: উপরের search bar, Enter = প্রথম result, fuzzy search চলে\n" +
-        "• Backup/Restore: Customize → V18 → Backup (copy) / Restore (clipboard)\n" +
-        "• Haptic / Animation: Customize → V18 → ON/OFF\n" +
-        "• Volume: volume button → ছোট curved dot panel, +/- = 1% করে\n" +
-        "• Modes: volume panel-এ NORMAL / SILENT / VIBRATE\n" +
-        "• ALL VOLUMES: volume panel-এর নিচে চাপলে Media/Ring/Alarm/Notification/Call খুলবে\n" +
-        "• Edit layout: ✥ EDIT LAYOUT → drag / pinch / tap sliders\n" +
-        "• Command mode: > COMMAND chip → /help লিখুন\n" +
-        "• Lock: Nothing dot clock + glass notification cards, বাম→ডান swipe = আসল password\n" +
-        "• Lock notifications: Customize → Lock notifications ON + Notification Access-এ Mono ON";
+        "• MOTO CUSTOMIZATION: Customize-এর ভিতরে — Moto app, wallpaper, display, gestures, sound, lock settings সরাসরি খুলবে\n" +
+        "• Hide / Rename / Pin app: app-এ long-press\n" +
+        "• Search: উপরের search bar, fuzzy + recent/most-used আগে, Enter = প্রথম result\n" +
+        "• Sort: Customize → Sort A-Z / Most used / Recent\n" +
+        "• Backup/Restore: Customize → Backup (copy) / Restore (clipboard)\n" +
+        "• Edit layout: ✥ EDIT LAYOUT → drag anywhere / pinch size+rotate / tap sliders / stack\n" +
+        "• Command mode: > COMMAND chip → /help, /open whatsapp, /folder games, /pin …\n" +
+        "• Themes: Nothing / Hacker / Glass / Paper + red touch + dot icon style\n" +
+        "• Battery saver: event-driven, polling নেই — Customize থেকে ON/OFF";
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-            .setTitle("? GUIDE · কোথা থেকে কী").setMessage(g).setPositiveButton("বুঝেছি", null).show();
+            .setTitle("★ GUIDE · Amazing Features").setMessage(g).setPositiveButton("বুঝেছি", null).show();
+    }
+    void openMoto(String... pkgs) {
+        for (String pkg : pkgs) {
+            try {
+                Intent i = getPackageManager().getLaunchIntentForPackage(pkg);
+                if (i != null) { startActivity(i); return; }
+            } catch (Exception ignored) {}
+        }
+        Toast.makeText(this, "Moto app পাওয়া যায়নি — system settings খুলছি", Toast.LENGTH_SHORT).show();
+        try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (Exception ignored) {}
+    }
+    void openSetting(String action) {
+        try { startActivity(new Intent(action)); }
+        catch (Exception e) { try { startActivity(new Intent(Settings.ACTION_SETTINGS)); } catch (Exception ignored) {} }
     }
     void customize() {
         ScrollView sv = new ScrollView(this);
@@ -1290,6 +1304,19 @@ public class MainActivity extends Activity {
         TextView gnote = tv("Torch=widget double-tap · Hide/Rename/Pin=app long-press · Recent/Sort/Backup/Haptic=নিচে V18 section · Volume=volume button (ছোট curved dot, 1% step) · Modes=NORMAL/SILENT/VIBRATE · ALL VOLUMES=নিচে expand", 11, dim(), false);
         LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         gp.topMargin=dp(10); gnote.setLayoutParams(gp); body.addView(gnote);
+        LinearLayout rMoto = optRow(body, "MOTO CUSTOMIZATION · PHONE SETTINGS");
+        rMoto.addView(optChip("Moto app খুলুন", false, v -> openMoto("com.motorola.motocare","com.motorola.ccc.notification","com.motorola.actions","com.motorola.personalize")));
+        rMoto.addView(optChip("Moto Actions / Gestures", false, v -> openMoto("com.motorola.actions","com.motorola.moto")));
+        rMoto.addView(optChip("Wallpaper", false, v -> openSetting(Intent.ACTION_SET_WALLPAPER)));
+        rMoto.addView(optChip("Display", false, v -> openSetting(Settings.ACTION_DISPLAY_SETTINGS)));
+        rMoto.addView(optChip("Sound & vibration", false, v -> openSetting(Settings.ACTION_SOUND_SETTINGS)));
+        rMoto.addView(optChip("Lock screen / Security", false, v -> openSetting(Settings.ACTION_SECURITY_SETTINGS)));
+        rMoto.addView(optChip("Apps", false, v -> openSetting(Settings.ACTION_APPLICATION_SETTINGS)));
+        rMoto.addView(optChip("Battery", false, v -> openSetting(Settings.ACTION_BATTERY_SAVER_SETTINGS)));
+        rMoto.addView(optChip("Lock now", false, v -> { if (ClearService.instance != null) ClearService.instance.lockNow(); else Toast.makeText(this,"Accessibility ON করুন",Toast.LENGTH_SHORT).show(); }));
+        TextView motoNote = tv("Moto phone হলে Moto app/Actions সরাসরি খুলবে; না থাকলে system settings-এ যাবে।", 11, dim(), false);
+        LinearLayout.LayoutParams mnp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        mnp.topMargin=dp(8); motoNote.setLayoutParams(mnp); body.addView(motoNote);
         LinearLayout rLockN = optRow(body, "LOCK NOTIFICATIONS · NOTHING GLASS");
         boolean lnOn = prefs.getBoolean("lockNotifsOn", true);
         rLockN.addView(optChip(lnOn ? "Lock notifications ON" : "Lock notifications OFF", lnOn, v -> { prefs.edit().putBoolean("lockNotifsOn", !lnOn).apply(); refresh.run(); }));

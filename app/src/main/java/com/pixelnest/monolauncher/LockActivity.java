@@ -27,8 +27,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-/** v19 Nothing lock: dot clock + glass notifications.
- * Swipe left->right (glass animation) -> original system password. */
+/** v21 black Nothing lock: dot clock + notifications. Drag the red dot along the dot track to the side -> original system password. */
 public class LockActivity extends Activity {
     public static boolean showing = false;
     SharedPreferences prefs;
@@ -81,11 +80,7 @@ public class LockActivity extends Activity {
         FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(Color.BLACK);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
         root.setGravity(Gravity.CENTER_HORIZONTAL);root.setPadding(dp(24),dp(56),dp(24),dp(32));
-        // glass panel behind clock+notifications
-        GradientDrawable glass=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
-            new int[]{Color.argb(46,255,255,255),Color.argb(14,255,255,255),Color.argb(30,255,255,255)});
-        glass.setCornerRadius(dp(34));glass.setStroke(dp(1),Color.argb(90,255,255,255));
-        root.setBackground(glass);
+        root.setBackgroundColor(Color.BLACK); // v21 pure black Nothing
         FrameLayout.LayoutParams rp=new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT);
         rp.setMargins(dp(14),dp(14),dp(14),dp(14));frame.addView(root,rp);
         clock=new DotClock();LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -120,13 +115,12 @@ public class LockActivity extends Activity {
         }
         LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1);
         nlp.topMargin=dp(14);nsv.setLayoutParams(nlp);root.addView(nsv);
-        // glass swipe pill
-        TextView unlock=tv("SWIPE  →",14,Color.WHITE,true);unlock.setGravity(Gravity.CENTER);
-        unlock.setPadding(dp(34),dp(15),dp(34),dp(15));
-        GradientDrawable pg=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
-            new int[]{Color.argb(60,255,255,255),Color.argb(22,255,255,255)});
-        pg.setCornerRadius(dp(30));pg.setStroke(dp(1),Color.argb(110,255,255,255));unlock.setBackground(pg);
-        unlock.setOnClickListener(v->unlockStep());root.addView(unlock);
+        TextView dragLabel=tv("DRAG DOT TO UNLOCK  →",10,Color.rgb(170,170,170),true);
+        dragLabel.setGravity(Gravity.CENTER);dragLabel.setLetterSpacing(0.3f);root.addView(dragLabel);
+        DragDots drag=new DragDots();drag.onUnlock=this::unlockStep;
+        LinearLayout.LayoutParams dlp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,dp(64));
+        dlp.topMargin=dp(6);drag.setLayoutParams(dlp);root.addView(drag);
+        TextView unlock=dragLabel;
         // left -> right swipe with glass slide animation
         final float[] sx={-1};final boolean[] done={false};
         frame.setOnTouchListener((v,e)->{
@@ -170,6 +164,48 @@ public class LockActivity extends Activity {
                 @Override public void onDismissError(){finish();}
             }); else finish();
         }catch(Exception e){finish();}
+    }
+    class DragDots extends View{
+        float progress=0f; boolean dragging=false; Runnable onUnlock; Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
+        DragDots(){super(LockActivity.this);}
+        protected void onDraw(Canvas c){
+            float w=getWidth(),h=getHeight(),pad=dp(26),y=h/2f;
+            int dots=25;
+            for(int i=0;i<dots;i++){
+                float t=i/(float)(dots-1);float x=pad+t*(w-2*pad);
+                boolean lit=t<=progress+0.001f;
+                p.setColor(lit?accent():Color.rgb(48,48,48));
+                c.drawCircle(x,y,lit?dp(4):dp(2.6f),p);
+            }
+            float tx=pad+progress*(w-2*pad);
+            p.setColor(Color.argb(70,255,45,32));c.drawCircle(tx,y,dp(22),p);
+            p.setColor(accent());c.drawCircle(tx,y,dp(13),p);
+            p.setColor(Color.WHITE);c.drawCircle(tx,y,dp(4),p);
+        }
+        public boolean onTouchEvent(android.view.MotionEvent e){
+            float pad=dp(26);
+            switch(e.getAction()){
+                case android.view.MotionEvent.ACTION_DOWN:
+                    dragging=true;getParent().requestDisallowInterceptTouchEvent(true);
+                case android.view.MotionEvent.ACTION_MOVE:
+                    if(dragging){progress=Math.max(0f,Math.min(1f,(e.getX()-pad)/Math.max(1f,getWidth()-2*pad)));invalidate();}
+                    return true;
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL:
+                    dragging=false;
+                    if(progress>0.72f){progress=1f;invalidate();postDelayed(()->{if(onUnlock!=null)onUnlock.run();},120);}
+                    else{ // spring back
+                        final float from=progress;final long t0=System.currentTimeMillis();
+                        Runnable anim=new Runnable(){public void run(){
+                            float k=Math.min(1f,(System.currentTimeMillis()-t0)/240f);
+                            progress=from*(1f-k);invalidate();
+                            if(k<1f)postDelayed(this,16);}};
+                        post(anim);
+                    }
+                    return true;
+            }
+            return super.onTouchEvent(e);
+        }
     }
     class DotClock extends View{
         String text="12:00";Paint p=new Paint(Paint.ANTI_ALIAS_FLAG);
