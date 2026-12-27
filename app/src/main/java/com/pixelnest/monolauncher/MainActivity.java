@@ -1722,7 +1722,7 @@ public class MainActivity extends Activity {
                 if(!Settings.canDrawOverlays(this)){cmdPrint("overlay permission OFF — /customize → Overlay setup checklist");break;}
                 saveB("overlayEnabled",true);overlayEnabled=true;OverlayService.start(this);
                 handler.postDelayed(()->{ if(OverlayService.instance!=null){
-                    else if(op.equals("lock"))OverlayService.instance.showLock();
+                    if(op.equals("lock"))OverlayService.instance.showLock();
                     else OverlayService.instance.showVolumePanel(AudioManager.STREAM_MUSIC);
                 }},450);
                 break; }

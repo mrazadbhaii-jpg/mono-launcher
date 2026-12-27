@@ -258,7 +258,7 @@ public class OverlayService extends Service {
 
         volBar = new VolumeBar(c);
         int volH = prefs.getInt("volumeSize",1)==0?88:prefs.getInt("volumeSize",1)==2?136:112; // slightly bigger
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(34), dp(volH)) // flat/wide bar;
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(34), dp(volH)); // flat/wide bar
         blp.topMargin = dp(3); blp.bottomMargin = dp(3);
         volBar.setLayoutParams(blp);
         card.addView(volBar);
