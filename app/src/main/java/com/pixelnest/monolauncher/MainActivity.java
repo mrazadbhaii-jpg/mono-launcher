@@ -2,9 +2,12 @@ package com.pixelnest.monolauncher;
 
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.AlarmManager;
 import android.app.AlertDialog;
 import android.app.WallpaperManager;
 import android.app.role.RoleManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
 import android.content.ComponentName;
 import android.content.Context;
 import android.content.Intent;
@@ -42,6 +45,7 @@ import android.provider.Settings;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.HapticFeedbackConstants;
 import android.view.View;
 import android.view.ViewGroup;
 import android.view.WindowInsetsController;
@@ -90,6 +94,8 @@ public class MainActivity extends Activity {
     int mode; boolean editMode=false;
     boolean redTouch; int redIntensity;
     boolean nothingLanguage, azSections, batterySaver; int azStyle, labelSizePref, volumeSizePref; String azFilter="";
+    boolean showRecent, showDock, haptics, launchAnim; int sortMode; long lastWidgetTap=0; App firstSearchApp;
+    LinearLayout recentBox; GridLayout recentRow;
     LinearLayout allAppsBox;
     DotClockView dotClock; TextView ampmTv;
     int folderSizePref;
@@ -214,6 +220,9 @@ public class MainActivity extends Activity {
         mode = prefs.getInt("mode", 0);
         redTouch = prefs.getBoolean("redTouch", true);
         redIntensity = prefs.getInt("redIntensity", 35); // 0 normal Nothing, 1 command terminal
+        showRecent=prefs.getBoolean("showRecent",true); showDock=prefs.getBoolean("showDock",true);
+        haptics=prefs.getBoolean("haptics",true); launchAnim=prefs.getBoolean("launchAnim",true);
+        sortMode=prefs.getInt("sortMode",0); //0 A-Z 1 most used 2 recent
     }
     void save(String k, int v) { prefs.edit().putInt(k, v).apply(); }
     void saveB(String k, boolean v) { prefs.edit().putBoolean(k, v).apply(); }
@@ -556,13 +565,17 @@ public class MainActivity extends Activity {
             widget.addView(term);
         }
         widget.setVisibility(showWidget ? View.VISIBLE : View.GONE);
+        widget.setOnClickListener(v->{ long now=System.currentTimeMillis(); if(now-lastWidgetTap<350){ lastWidgetTap=0; toggleTorch(); } else lastWidgetTap=now; });
+        widget.setOnLongClickListener(v->{ customize(); return true; });
         root.addView(widget);
 
         searchBox = new LinearLayout(this); searchBox.setOrientation(LinearLayout.VERTICAL);
         searchBox.setVisibility(showSearch ? View.VISIBLE : View.GONE);
         search = new EditText(this);
         search.setFocusable(true); search.setFocusableInTouchMode(true);
-        search.setHint(theme == 1 ? "> search_apps_" : "⌕  Search apps");
+        search.setHint(theme == 1 ? "> search_apps_" : "⌕  Search apps · Enter = first result");
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
+        search.setOnEditorActionListener((v,a,e)->{ if(firstSearchApp!=null) launch(firstSearchApp); return true; });
         search.setOnFocusChangeListener((v, has) -> searchOpen = has);
         search.setHintTextColor(dim()); search.setTextColor(fg()); search.setTextSize(15);
         search.setTypeface(font(false)); search.setSingleLine(true);
@@ -632,6 +645,12 @@ public class MainActivity extends Activity {
         // v6: auto folders live inside the same FOLDERS section (no separate AUTO FOLDERS)
         autoBox = folderBox; autoGrid = folderGrid;
 
+        recentBox = new LinearLayout(this); recentBox.setOrientation(LinearLayout.VERTICAL);
+        recentBox.setClipChildren(false); recentBox.setClipToPadding(false);
+        recentBox.addView(sectionTitle("RECENT"));
+        recentRow = new GridLayout(this); recentRow.setColumnCount(cols);
+        recentRow.setClipChildren(false); recentRow.setClipToPadding(false);
+        recentBox.addView(recentRow); root.addView(recentBox);
         countTv = sectionTitle("ALL APPS");
         countDot = (DotTextView) ((LinearLayout) countTv).getChildAt(0);
         root.addView(countTv);
@@ -644,12 +663,35 @@ public class MainActivity extends Activity {
         applyTransform(pinnedBox, "section:pinned");
         applyTransform(folderBox, "section:folders");
         applyTransform(allAppsBox, "section:allapps");
-        TextView foot = tv("Mono Launcher v15 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v16 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
         root.addView(foot);
 
+        if(showDock && !editMode){
+            LinearLayout dock=new LinearLayout(this); dock.setGravity(Gravity.CENTER);
+            dock.setPadding(dp(10),dp(8),dp(10),dp(10));
+            dock.setBackground(box(Color.argb(235,13,13,13),cardStroke(),28));
+            String[][] dockItems={{"☎","CALL"},{"◉","CAMERA"},{"⌕","SEARCH"},{"⚙","SETTINGS"}};
+            for(String[] di:dockItems){
+                TextView b=tv(di[0]+"\n"+di[1],10,fg(),true); b.setGravity(Gravity.CENTER);
+                b.setPadding(dp(8),dp(6),dp(8),dp(6));
+                b.setOnClickListener(v->{
+                    if(haptics) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+                    try{
+                        if(di[1].equals("CALL")) startActivity(new Intent(Intent.ACTION_DIAL));
+                        else if(di[1].equals("CAMERA")) startActivity(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE));
+                        else if(di[1].equals("SEARCH")){ if(search!=null){search.requestFocus(); android.view.inputmethod.InputMethodManager imm=(android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE); imm.showSoftInput(search,0);} }
+                        else startActivity(new Intent(Settings.ACTION_SETTINGS));
+                    }catch(Exception ignored){}
+                });
+                dock.addView(b,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
+            }
+            FrameLayout.LayoutParams dlp=new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.BOTTOM);
+            dlp.setMargins(dp(18),0,dp(18),dp(16)); dock.setLayoutParams(dlp); frame.addView(dock);
+            root.setPadding(dp(20),dp(30),dp(20),dp(110));
+        }
         setContentView(frame);
         root.setFocusable(true); root.setFocusableInTouchMode(true); root.requestFocus();
         if (search != null) search.clearFocus();
@@ -701,6 +743,86 @@ public class MainActivity extends Activity {
     }
 
     Set<String> pinned() { return new HashSet<>(prefs.getStringSet("pinned", new HashSet<>())); }
+    Set<String> hiddenApps() { return new HashSet<>(prefs.getStringSet("hiddenApps", new HashSet<>())); }
+    String displayLabel(App a) {
+        try { JSONObject o=new JSONObject(prefs.getString("renames","{}")); String n=o.optString(a.pkg,""); if(!n.isEmpty()) return n; } catch(Exception ignored){}
+        return a.label;
+    }
+    List<String> recentPkgs() {
+        List<String> out=new ArrayList<>();
+        try { JSONArray a=new JSONArray(prefs.getString("recentPkgs","[]")); for(int i=0;i<a.length();i++) out.add(a.optString(i)); } catch(Exception ignored){}
+        return out;
+    }
+    int launchCount(String pkg) {
+        try { return new JSONObject(prefs.getString("launchCounts","{}")).optInt(pkg,0); } catch(Exception e){ return 0; }
+    }
+    void recordLaunch(App a) {
+        try {
+            List<String> r=recentPkgs(); r.remove(a.pkg); r.add(0,a.pkg);
+            while(r.size()>24) r.remove(r.size()-1);
+            JSONObject c=new JSONObject(prefs.getString("launchCounts","{}"));
+            c.put(a.pkg,c.optInt(a.pkg,0)+1);
+            prefs.edit().putString("recentPkgs",new JSONArray(r).toString()).putString("launchCounts",c.toString()).apply();
+        } catch(Exception ignored){}
+    }
+    boolean fuzzy(String text,String q) {
+        if(q.isEmpty()) return true;
+        text=text.toLowerCase(Locale.ENGLISH);
+        if(text.contains(q)) return true;
+        int i=0; for(int j=0;j<text.length()&&i<q.length();j++) if(text.charAt(j)==q.charAt(i)) i++;
+        return i==q.length();
+    }
+    int searchScore(App a,String q) {
+        String l=displayLabel(a).toLowerCase(Locale.ENGLISH), o=a.label.toLowerCase(Locale.ENGLISH), pk=a.pkg.toLowerCase(Locale.ENGLISH);
+        if(l.equals(q)||o.equals(q)) return 0;
+        if(l.startsWith(q)||o.startsWith(q)) return 1;
+        if(l.contains(q)||o.contains(q)) return 2;
+        if(pk.contains(q)) return 3;
+        return 4;
+    }
+    void toggleTorch() {
+        try {
+            CameraManager cm=(CameraManager)getSystemService(CAMERA_SERVICE);
+            String id=null; for(String x:cm.getCameraIdList()) { id=x; break; }
+            if(id!=null){ torchOn=!torchOn; cm.setTorchMode(id,torchOn); Toast.makeText(this,"Torch "+(torchOn?"ON":"OFF"),Toast.LENGTH_SHORT).show(); }
+        } catch(Exception e){ Toast.makeText(this,"Torch unavailable",Toast.LENGTH_SHORT).show(); }
+    }
+    void backupSettings() {
+        try {
+            JSONObject root=new JSONObject();
+            for(Map.Entry<String,?> e:prefs.getAll().entrySet()){
+                Object v=e.getValue(); JSONObject o=new JSONObject();
+                if(v instanceof Integer){o.put("t","i");o.put("v",v);}
+                else if(v instanceof Boolean){o.put("t","b");o.put("v",v);}
+                else if(v instanceof Long){o.put("t","l");o.put("v",v);}
+                else if(v instanceof Float){o.put("t","f");o.put("v",((Float)v).doubleValue());}
+                else if(v instanceof Set){o.put("t","s");o.put("v",new JSONArray((Set<?>)v));}
+                else {o.put("t","str");o.put("v",String.valueOf(v));}
+                root.put(e.getKey(),o);
+            }
+            ClipboardManager cm=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            cm.setPrimaryClip(ClipData.newPlainText("Mono backup",root.toString()));
+            Toast.makeText(this,"Mono backup copied",Toast.LENGTH_LONG).show();
+        } catch(Exception e){ Toast.makeText(this,"Backup failed",Toast.LENGTH_SHORT).show(); }
+    }
+    void restoreSettings() {
+        try {
+            ClipboardManager cm=(ClipboardManager)getSystemService(CLIPBOARD_SERVICE);
+            CharSequence txt=cm.getPrimaryClip().getItemAt(0).coerceToText(this);
+            JSONObject root=new JSONObject(txt.toString());
+            SharedPreferences.Editor ed=prefs.edit(); java.util.Iterator<String> it=root.keys();
+            while(it.hasNext()){ String k=it.next(); JSONObject o=root.optJSONObject(k); if(o==null)continue; String t=o.optString("t");
+                if(t.equals("i")) ed.putInt(k,o.optInt("v"));
+                else if(t.equals("b")) ed.putBoolean(k,o.optBoolean("v"));
+                else if(t.equals("l")) ed.putLong(k,o.optLong("v"));
+                else if(t.equals("f")) ed.putFloat(k,(float)o.optDouble("v"));
+                else if(t.equals("s")){ JSONArray a=o.optJSONArray("v"); Set<String> set=new HashSet<>(); if(a!=null)for(int i=0;i<a.length();i++)set.add(a.optString(i)); ed.putStringSet(k,set); }
+                else ed.putString(k,o.optString("v"));
+            }
+            ed.apply(); loadPrefs(); iconCache.clear(); rebuild();
+            Toast.makeText(this,"Mono settings restored",Toast.LENGTH_LONG).show();
+        } catch(Exception e){ Toast.makeText(this,"Clipboard-e valid Mono backup nai",Toast.LENGTH_LONG).show(); }
+    }
 
     Bitmap iconBitmap(App a) { try {
         if (iconCache.size() > 400) iconCache.clear();
@@ -772,12 +894,16 @@ public class MainActivity extends Activity {
         cell.addView(iconBox);
         if (showLabels) {
             // v10: every app name in Nothing dot-matrix font, centered, fits cell
-            DotTextView label = new DotTextView(this, a.label.toUpperCase(Locale.ENGLISH), fg(), dp(labelSizePref), true);
+            DotTextView label = new DotTextView(this, displayLabel(a).toUpperCase(Locale.ENGLISH), fg(), dp(labelSizePref), true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
             lp.topMargin = dp(5); label.setLayoutParams(lp);
             cell.addView(label);
         }
-        cell.setOnClickListener(v -> launch(a));
+        cell.setOnClickListener(v -> {
+            if(haptics) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
+            if(launchAnim && !editMode){ v.animate().scaleX(0.92f).scaleY(0.92f).setDuration(70).withEndAction(()->{v.setScaleX(1f);v.setScaleY(1f);launch(a);}).start(); }
+            else launch(a);
+        });
         cell.setOnLongClickListener(v -> { menu(a); return true; });
         applyTransform(cell, "app:" + a.pkg);
         if (editMode) makeEditable(cell, "app:" + a.pkg, a.label);
@@ -955,22 +1081,33 @@ public class MainActivity extends Activity {
     void render() {
         if (allAppsBox == null) return;
         String renderKey = appsSignature + "|" + query + "|" + azFilter + "|" + editMode + "|" + theme + "|" + iconMode + "|" + redTouch + redIntensity
-                + "|" + pinned() + "|" + prefs.getString("folders", "") + "|" + autoFolders + showPinned + showLabels + folderSizePref
+                + "|" + pinned() + "|" + hiddenApps() + prefs.getString("renames","") + prefs.getString("recentPkgs","") + prefs.getString("launchCounts","")
+                + showRecent + sortMode + "|" + prefs.getString("folders", "") + "|" + autoFolders + showPinned + showLabels + folderSizePref
                 + "|" + azSections + azStyle + labelSizePref + cols + iconSizePref + nothingLanguage
                 + "|" + prefs.getBoolean("showFolder_Social", true) + prefs.getBoolean("showFolder_Chat", true)
                 + prefs.getBoolean("showFolder_Media", true) + prefs.getBoolean("showFolder_Games", true);
         if (renderKey.equals(lastRenderKey) && allAppsBox.getChildCount() > 0) return;
         lastRenderKey = renderKey;
-        allAppsBox.removeAllViews(); pinnedRow.removeAllViews(); folderGrid.removeAllViews();
+        allAppsBox.removeAllViews(); pinnedRow.removeAllViews(); folderGrid.removeAllViews(); if(recentRow!=null)recentRow.removeAllViews();
         folderBox.setVisibility(query.isEmpty() ? View.VISIBLE : View.GONE);
-        Set<String> pins = pinned();
+        Set<String> pins = pinned(); Set<String> hidden = hiddenApps();
         int pinShown = 0;
         List<App> shownApps = new ArrayList<>();
         for (App a : apps) {
-            if (pins.contains(a.pkg) && query.isEmpty()) { pinnedRow.addView(appCell(a, true, 0)); pinShown++; }
-            if (!query.isEmpty() && !a.label.toLowerCase(Locale.ENGLISH).contains(query)) continue;
+            if (pins.contains(a.pkg) && query.isEmpty() && !hidden.contains(a.pkg)) { pinnedRow.addView(appCell(a, true, 0)); pinShown++; }
+            if (query.isEmpty() && hidden.contains(a.pkg)) continue;
+            if (!query.isEmpty() && !fuzzy(displayLabel(a),query) && !fuzzy(a.label,query) && !a.pkg.toLowerCase(Locale.ENGLISH).contains(query)) continue;
             shownApps.add(a);
         }
+        if(!query.isEmpty()) Collections.sort(shownApps,(x,y)->{int d=searchScore(x,query)-searchScore(y,query); return d!=0?d:launchCount(y.pkg)-launchCount(x.pkg);});
+        else if(sortMode==1) Collections.sort(shownApps,(x,y)->launchCount(y.pkg)-launchCount(x.pkg));
+        else if(sortMode==2){ List<String> rp=recentPkgs(); Collections.sort(shownApps,(x,y)->{int ix=rp.indexOf(x.pkg),iy=rp.indexOf(y.pkg); if(ix<0)ix=999; if(iy<0)iy=999; return ix-iy;}); }
+        firstSearchApp = shownApps.isEmpty()?null:shownApps.get(0);
+        int recentShown=0;
+        if(showRecent && query.isEmpty() && recentRow!=null){
+            for(String pkg:recentPkgs()){ App a=byPkg.get(pkg); if(a==null||hidden.contains(pkg)||pins.contains(pkg))continue; recentRow.addView(appCell(a,true,0)); if(++recentShown>=cols)break; }
+        }
+        if(recentBox!=null) recentBox.setVisibility(recentShown>0?View.VISIBLE:View.GONE);
         pinnedBox.setVisibility(showPinned && pinShown > 0 ? View.VISIBLE : View.GONE);
         // v15: all apps in one serial compact grid, no ABCD sections/gaps
         GridLayout g = new GridLayout(this); g.setColumnCount(cols);
@@ -995,7 +1132,9 @@ public class MainActivity extends Activity {
             StatFs st = new StatFs(Environment.getDataDirectory().getPath());
             long free = st.getAvailableBytes() / (1024L*1024*1024);
             long total = st.getTotalBytes() / (1024L*1024*1024);
-            return "Battery " + batteryText() + "   ·   Storage " + free + " GB free / " + total + " GB";
+            String alarm=""; try{ AlarmManager am=(AlarmManager)getSystemService(ALARM_SERVICE); if(am!=null&&am.getNextAlarmClock()!=null) alarm="   ·   Alarm "+new SimpleDateFormat("h:mm a",Locale.ENGLISH).format(new Date(am.getNextAlarmClock().getTriggerTime())); }catch(Exception ignored){}
+            String ram=""; try{ ActivityManager am2=(ActivityManager)getSystemService(ACTIVITY_SERVICE); ActivityManager.MemoryInfo mi=new ActivityManager.MemoryInfo(); am2.getMemoryInfo(mi); ram="   ·   RAM "+(mi.availMem/(1024L*1024))+" MB free"; }catch(Exception ignored){}
+            return "Battery " + batteryText() + (batteryCharging()?" charging":"") + "   ·   Storage " + free + " GB free / " + total + " GB" + ram + alarm;
         } catch (Exception e) { return "Battery " + batteryText(); }
     }
     // ---------- Auto folders: every app sorted below automatically ----------
@@ -1020,7 +1159,7 @@ public class MainActivity extends Activity {
         Map<String, Folder> cats = new java.util.LinkedHashMap<>();
         String[] order = {"Social","Chat","Media","Games"};
         for (String o : order) { Folder f = new Folder(); f.name = o; cats.put(o, f); }
-        for (App a : apps) { Folder cf = cats.get(categoryOf(a)); if (cf != null) cf.pkgs.add(a.pkg); }
+        Set<String> hidden=hiddenApps(); for (App a : apps) { if(hidden.contains(a.pkg))continue; Folder cf = cats.get(categoryOf(a)); if (cf != null) cf.pkgs.add(a.pkg); }
         int shownCats = 0;
         for (Folder f : cats.values()) {
             if (!prefs.getBoolean("showFolder_" + f.name, true)) continue; // folder customization ON/OFF
@@ -1068,6 +1207,7 @@ public class MainActivity extends Activity {
     }
 
     void launch(App a) {
+        recordLaunch(a);
         hideKeyboard();
         try {
             Intent i = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
@@ -1082,7 +1222,8 @@ public class MainActivity extends Activity {
 
     void menu(App a) {
         boolean isPinned = pinned().contains(a.pkg);
-        String[] items = {isPinned ? "Unpin" : "Pin to top", "Add to folder", "✥ Edit this app (move/rotate/size)", "App info", "Uninstall"};
+        boolean isHidden=hiddenApps().contains(a.pkg);
+        String[] items = {isPinned ? "Unpin" : "Pin to top", "Add to folder", "Rename app", isHidden?"Unhide app":"Hide app", "✥ Edit this app (move/rotate/size)", "App info", "Uninstall"};
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
                 .setTitle(a.label).setItems(items, (d, w) -> {
                     if (w == 0) {
@@ -1090,9 +1231,19 @@ public class MainActivity extends Activity {
                         if (isPinned) p.remove(a.pkg); else p.add(a.pkg);
                         prefs.edit().putStringSet("pinned", p).apply(); render();
                     } else if (w == 1) addToFolder(a);
-                    else if (w == 2) { editMode = true; rebuild();
+                    else if (w == 2) {
+                        EditText et=new EditText(this); et.setText(displayLabel(a)); et.setSelection(et.getText().length());
+                        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert).setTitle("Rename "+a.label).setView(et)
+                            .setPositiveButton("Save",(d2,w2)->{ try{JSONObject o=new JSONObject(prefs.getString("renames","{}")); String n=et.getText().toString().trim(); if(n.isEmpty()||n.equals(a.label))o.remove(a.pkg); else o.put(a.pkg,n); prefs.edit().putString("renames",o.toString()).apply(); render();}catch(Exception ignored){} })
+                            .setNegativeButton("Cancel",null).show();
+                    } else if (w == 3) {
+                        Set<String> h=hiddenApps(); if(isHidden)h.remove(a.pkg); else h.add(a.pkg);
+                        prefs.edit().putStringSet("hiddenApps",h).apply(); render();
+                        Toast.makeText(this,a.label+(isHidden?" unhidden":" hidden — search-e pawa jabe"),Toast.LENGTH_SHORT).show();
+                    }
+                    else if (w == 4) { editMode = true; rebuild();
                         Toast.makeText(this, "Drag " + a.label + " anywhere · pinch = size/rotate · tap = sliders", Toast.LENGTH_LONG).show(); }
-                    else if (w == 3) startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.pkg)));
+                    else if (w == 5) startActivity(new Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:" + a.pkg)));
                     else startActivity(new Intent(Intent.ACTION_DELETE, Uri.parse("package:" + a.pkg)));
                 }).show();
     }
@@ -1255,7 +1406,7 @@ public class MainActivity extends Activity {
             rc.addView(optChip(clockStyles[i], clockStyle == idx, v -> { clockStyle = idx; save("clockStyle", idx); refresh.run(); })); }
         rc.addView(optChip("Seconds " + (clockSeconds ? "ON" : "OFF"), clockSeconds, v -> { clockSeconds = !clockSeconds; saveB("clockSeconds", clockSeconds); refresh.run(); }));
         rc.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
-        TextView note = tv("v15: Top shutter/control bar, Dynamic Island, Clear All ar Mono PIN/login permanently removed. Pinned apps upore, folders tar niche, sob apps serial compact grid-e. Lock screen-e shudhu Nothing dot clock, swipe up = phone-er asol password. Volume bar flat wide Nothing style.", 11, dim(), false);
+        TextView note = tv("v16: 10 launcher improvements — gestures, hide, recent, smart sort, fuzzy search, rename, backup/restore, dock, at-a-glance, haptic/animation. v15: Top shutter/control bar, Dynamic Island, Clear All ar Mono PIN/login permanently removed. Pinned apps upore, folders tar niche, sob apps serial compact grid-e. Lock screen-e shudhu Nothing dot clock, swipe up = phone-er asol password. Volume bar flat wide Nothing style.", 11, dim(), false);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         np.topMargin = dp(16); note.setLayoutParams(np); body.addView(note);
 
@@ -1331,6 +1482,19 @@ public class MainActivity extends Activity {
         TextView bnote=tv("Battery saver ON thakle rain animation bondho, clock 1 minute por por update, app rescan 5 minute, overlay polling nei (event-driven).",11,dim(),false);
         LinearLayout.LayoutParams bnp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         bnp.topMargin=dp(12); bnote.setLayoutParams(bnp); body.addView(bnote);
+        LinearLayout rv16 = optRow(body, "V16 · LAUNCHER IMPROVEMENTS");
+        rv16.addView(optChip("Recent row " + (showRecent?"ON":"OFF"), showRecent, v->{showRecent=!showRecent;saveB("showRecent",showRecent);refresh.run();}));
+        rv16.addView(optChip("Bottom dock " + (showDock?"ON":"OFF"), showDock, v->{showDock=!showDock;saveB("showDock",showDock);refresh.run();}));
+        rv16.addView(optChip("Haptic " + (haptics?"ON":"OFF"), haptics, v->{haptics=!haptics;saveB("haptics",haptics);refresh.run();}));
+        rv16.addView(optChip("Launch animation " + (launchAnim?"ON":"OFF"), launchAnim, v->{launchAnim=!launchAnim;saveB("launchAnim",launchAnim);refresh.run();}));
+        String[] sortNames={"Sort A-Z","Sort most used","Sort recent"};
+        for(int i=0;i<3;i++){final int idx=i; rv16.addView(optChip(sortNames[i],sortMode==idx,v->{sortMode=idx;save("sortMode",idx);refresh.run();}));}
+        rv16.addView(optChip("Unhide all apps ("+hiddenApps().size()+")", false, v->{prefs.edit().remove("hiddenApps").apply();refresh.run();}));
+        rv16.addView(optChip("Backup settings (copy)", false, v->backupSettings()));
+        rv16.addView(optChip("Restore settings (clipboard)", false, v->{if(holder[0]!=null)holder[0].dismiss();restoreSettings();}));
+        TextView v16note=tv("Gestures: widget double-tap = torch, widget long-press = Customize. App long-press = rename/hide. Search Enter = first result, fuzzy search chole.",11,dim(),false);
+        LinearLayout.LayoutParams v16p=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        v16p.topMargin=dp(12); v16note.setLayoutParams(v16p); body.addView(v16note);
         LinearLayout rh = optRow(body, "HACKER CUSTOMIZATION");
         rh.addView(optChip("Matrix rain " + (hackerRain ? "ON" : "OFF"), hackerRain, v -> { hackerRain = !hackerRain; saveB("hackerRain", hackerRain); refresh.run(); }));
         rh.addView(optChip("Scanlines " + (hackerScan ? "ON" : "OFF"), hackerScan, v -> { hackerScan = !hackerScan; saveB("hackerScan", hackerScan); refresh.run(); }));
