@@ -331,23 +331,27 @@ public class OverlayService extends Service {
         modeBtn.setOnClickListener(v -> cycleRingerMode());
         card.addView(modeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
+        // Percentage sits directly ABOVE the vertical bar (stacked, not
+        // side-by-side), so the panel stays tall/narrow instead of flat/wide.
         LinearLayout middle = new LinearLayout(c);
-        middle.setOrientation(LinearLayout.HORIZONTAL); middle.setGravity(Gravity.CENTER_VERTICAL);
-        LinearLayout left = new LinearLayout(c);
-        left.setOrientation(LinearLayout.VERTICAL);
-        volStreamName = tv(c, "Media", 11, Color.WHITE, false);
-        left.addView(volStreamName);
+        middle.setOrientation(LinearLayout.VERTICAL); middle.setGravity(Gravity.CENTER_HORIZONTAL);
+        volStreamName = tv(c, "Media", 10, Color.WHITE, false);
+        volStreamName.setGravity(Gravity.CENTER);
+        middle.addView(volStreamName, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT));
         volDotPct = new DotClockView(c);
-        LinearLayout.LayoutParams pctp = new LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT);
-        pctp.topMargin = dp(4); left.addView(volDotPct, pctp);
+        LinearLayout.LayoutParams pctp = new LinearLayout.LayoutParams(dp(62), ViewGroup.LayoutParams.WRAP_CONTENT);
+        pctp.topMargin = dp(5); pctp.gravity = Gravity.CENTER_HORIZONTAL;
+        middle.addView(volDotPct, pctp);
         volPct = tv(c, "VOLUME", 7, Color.rgb(165,165,165), false);
-        volPct.setLetterSpacing(0.26f);
+        volPct.setGravity(Gravity.CENTER); volPct.setLetterSpacing(0.26f);
         LinearLayout.LayoutParams vpp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-        vpp.topMargin = dp(4); left.addView(volPct, vpp);
-        middle.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        vpp.topMargin = dp(3); vpp.gravity = Gravity.CENTER_HORIZONTAL;
+        middle.addView(volPct, vpp);
         volBar = new VolumeBar(c);
         int volH = prefs.getInt("volumeSize",1)==0?112:prefs.getInt("volumeSize",1)==2?152:132;
-        middle.addView(volBar, new LinearLayout.LayoutParams(dp(24), dp(volH)));
+        LinearLayout.LayoutParams barp = new LinearLayout.LayoutParams(dp(30), dp(volH));
+        barp.topMargin = dp(6); barp.gravity = Gravity.CENTER_HORIZONTAL;
+        middle.addView(volBar, barp);
         LinearLayout.LayoutParams midp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         midp.topMargin = dp(7); midp.bottomMargin = dp(7);
         card.addView(middle, midp);
@@ -407,7 +411,7 @@ public class OverlayService extends Service {
             }
         }
 
-        WindowManager.LayoutParams lp = overlayParams(dp(volExpanded ? 218 : 106),
+        WindowManager.LayoutParams lp = overlayParams(dp(volExpanded ? 218 : 88),
                 WindowManager.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
         lp.x = dp(6);
         try { wm.addView(card, lp); volumeView = card; } catch (Exception ignored) { return; }
