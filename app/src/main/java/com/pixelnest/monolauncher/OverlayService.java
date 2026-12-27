@@ -315,13 +315,13 @@ public class OverlayService extends Service {
         Context c = themed();
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(10), dp(10), dp(10), dp(10));
-        card.setBackground(box(Color.rgb(5, 5, 5), Color.rgb(58, 58, 58), 28));
+        card.setPadding(dp(6), dp(7), dp(6), dp(7));
+        card.setBackground(box(Color.rgb(3, 3, 3), Color.rgb(44, 44, 44), 22));
 
         // v20 top: ONE mode button, tap cycles NORMAL -> VIBRATE -> SILENT
-        modeBtn = tv(c, "NORMAL ●", 10, Color.WHITE, true);
+        modeBtn = tv(c, "NORMAL ●", 8, Color.WHITE, true);
         modeBtn.setGravity(Gravity.CENTER); modeBtn.setLetterSpacing(0.16f);
-        modeBtn.setPadding(dp(6), dp(9), dp(6), dp(9));
+        modeBtn.setPadding(dp(4), dp(6), dp(4), dp(6));
         modeBtn.setBackground(box(Color.rgb(22,22,22), accent(), 18));
         modeBtn.setOnClickListener(v -> cycleRingerMode());
         card.addView(modeBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
@@ -335,25 +335,25 @@ public class OverlayService extends Service {
         LinearLayout.LayoutParams vlp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         vlp.topMargin = dp(8); volLabel.setLayoutParams(vlp); card.addView(volLabel);
 
-        TextView plus = tv(c, "+", 24, Color.WHITE, true);
-        plus.setGravity(Gravity.CENTER); plus.setPadding(dp(14), dp(2), dp(14), dp(0));
+        TextView plus = tv(c, "+", 18, Color.WHITE, true);
+        plus.setGravity(Gravity.CENTER); plus.setPadding(dp(10), dp(1), dp(10), dp(0));
         bindRepeatStep(plus, volStream, 1);
         card.addView(plus);
 
         // v20: long vertical dot bar
         volBar = new VolumeBar(c);
-        int volH = prefs.getInt("volumeSize",1)==0?210:prefs.getInt("volumeSize",1)==2?300:256;
-        card.addView(volBar, new LinearLayout.LayoutParams(dp(52), dp(volH)));
+        int volH = prefs.getInt("volumeSize",1)==0?150:prefs.getInt("volumeSize",1)==2?215:182;
+        card.addView(volBar, new LinearLayout.LayoutParams(dp(28), dp(volH)));
 
-        volPct = tv(c, "0%", 22, Color.WHITE, true);
+        volPct = tv(c, "0%", 16, Color.WHITE, true);
         volPct.setGravity(Gravity.CENTER);
         card.addView(volPct);
         TextView streamName = tv(c, streamLabel(stream), 8, accent(), true);
         streamName.setGravity(Gravity.CENTER); streamName.setLetterSpacing(0.28f);
         card.addView(streamName);
 
-        TextView minus = tv(c, "−", 24, Color.WHITE, true);
-        minus.setGravity(Gravity.CENTER); minus.setPadding(dp(14), dp(0), dp(14), dp(2));
+        TextView minus = tv(c, "−", 18, Color.WHITE, true);
+        minus.setGravity(Gravity.CENTER); minus.setPadding(dp(10), dp(0), dp(10), dp(1));
         bindRepeatStep(minus, volStream, -1);
         card.addView(minus);
         TextView holdHint = tv(c, "HOLD = FAST", 7, Color.rgb(130,130,130), true);
@@ -403,7 +403,7 @@ public class OverlayService extends Service {
         closeVol.setOnClickListener(v -> hideVolume());
         card.addView(closeVol);
 
-        WindowManager.LayoutParams lp = overlayParams(dp(volExpanded ? 258 : 112),
+        WindowManager.LayoutParams lp = overlayParams(dp(volExpanded ? 238 : 78),
                 WindowManager.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
         lp.x = dp(6);
         try { wm.addView(card, lp); volumeView = card; } catch (Exception ignored) { return; }
@@ -445,29 +445,38 @@ public class OverlayService extends Service {
 
     // Curved arc of dots (Nothing dot-dot), drag along curve = precise %
     class VolumeBar extends View {
-        float fraction = 0f;
+        float fraction = 0f; float shown = -1f; float glow = 0f;
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         VolumeBar(Context c) { super(c); }
-        float[] pointAt(float t) { // t 0 bottom -> 1 top, arc bulging right
-            float w = getWidth(), h = getHeight(), pad = dp(12);
-            float x0 = w * 0.5f, y0 = h - pad, x1 = w * 0.62f, y1 = h / 2f, x2 = w * 0.5f, y2 = pad;
-            float u = 1 - t;
-            return new float[]{u*u*x0 + 2*u*t*x1 + t*t*x2, u*u*y0 + 2*u*t*y1 + t*t*y2};
+        float[] pointAt(float t) { // v22 straight vertical line
+            float pad = dp(8);
+            return new float[]{getWidth() / 2f, getHeight() - pad - t * (getHeight() - 2 * pad)};
         }
         @Override protected void onDraw(Canvas canvas) {
-            int dots = 61;
+            if (shown < 0) shown = fraction;
+            float diff = fraction - shown;
+            if (Math.abs(diff) > 0.0015f) { shown += diff * 0.32f; glow = Math.min(1f, glow + 0.25f); postInvalidateOnAnimation(); }
+            else { shown = fraction; glow *= 0.82f; if (glow > 0.03f) postInvalidateOnAnimation(); }
+            // thin straight track
+            p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeWidth(dp(2));
+            p.setColor(Color.rgb(38,38,38));
+            float[] b = pointAt(0), tp = pointAt(1), hd = pointAt(shown);
+            canvas.drawLine(b[0], b[1], tp[0], tp[1], p);
+            p.setColor(Color.WHITE); canvas.drawLine(b[0], b[1], hd[0], hd[1], p);
+            int dots = 41;
             for (int i = 0; i < dots; i++) {
                 float t = i / (float) (dots - 1);
                 float[] pt = pointAt(t);
-                boolean lit = t <= fraction + 0.001f;
-                boolean head = Math.abs(t - fraction) < 1f / (dots - 1);
-                p.setColor(head ? accent() : lit ? Color.WHITE : Color.rgb(52, 52, 52));
-                canvas.drawCircle(pt[0], pt[1], head ? dp(6) : lit ? dp(3.4f) : dp(2.2f), p);
+                boolean lit = t <= shown + 0.001f;
+                boolean head = Math.abs(t - shown) < 1f / (dots - 1);
+                if (head && glow > 0.03f) { p.setColor(Color.argb(Math.round(90*glow),255,45,32)); canvas.drawCircle(pt[0], pt[1], dp(9), p); }
+                p.setColor(head ? accent() : lit ? Color.WHITE : Color.rgb(48, 48, 48));
+                canvas.drawCircle(pt[0], pt[1], head ? dp(4.2f) : lit ? dp(2.1f) : dp(1.4f), p);
             }
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
             if (e.getAction() == MotionEvent.ACTION_DOWN || e.getAction() == MotionEvent.ACTION_MOVE) {
-                float pad = dp(12);
+                float pad = dp(8);
                 float t = 1f - Math.max(0f, Math.min(1f, (e.getY() - pad) / Math.max(1, getHeight() - 2 * pad)));
                 setPercent(volStream, Math.round(t * 100));
                 updateVolumePanel(); scheduleHideVolume();

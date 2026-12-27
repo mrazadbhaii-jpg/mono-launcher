@@ -87,6 +87,10 @@ public class LockActivity extends Activity {
         clock=new DotClock();LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         clp.topMargin=dp(30);clp.leftMargin=dp(4);clp.rightMargin=dp(4);clock.setLayoutParams(clp);root.addView(clock);
         ampm=tv("",14,accent(),true);ampm.setGravity(Gravity.CENTER);root.addView(ampm);
+        try{android.content.Intent bi=registerReceiver(null,new IntentFilter(android.content.Intent.ACTION_BATTERY_CHANGED));
+        int lv=bi==null?-1:bi.getIntExtra(BatteryManager.EXTRA_LEVEL,-1);int sc=bi==null?100:bi.getIntExtra(BatteryManager.EXTRA_SCALE,100);
+        TextView meta=tv(new SimpleDateFormat("EEE dd MMM",Locale.ENGLISH).format(new Date())+(lv>=0?"  ·  BAT "+Math.round(lv*100f/Math.max(1,sc))+"%":""),10,Color.rgb(150,150,150),true);
+        meta.setGravity(Gravity.CENTER);meta.setPadding(0,dp(6),0,0);root.addView(meta);}catch(Exception ignored){}
         // Nothing-style notifications (glass cards)
         ScrollView nsv=new ScrollView(this);nsv.setVerticalScrollBarEnabled(false);
         LinearLayout nbox=new LinearLayout(this);nbox.setOrientation(LinearLayout.VERTICAL);nsv.addView(nbox);
@@ -179,8 +183,8 @@ public class LockActivity extends Activity {
                 c.drawCircle(x,y,lit?dp(4):dp(2.6f),p);
             }
             float tx=pad+progress*(w-2*pad);
-            p.setColor(Color.argb(70,255,45,32));c.drawCircle(tx,y,dp(22),p);
-            p.setColor(accent());c.drawCircle(tx,y,dp(13),p);
+            p.setColor(Color.argb(55+Math.round(80*progress),255,45,32));c.drawCircle(tx,y,dp(20+8*progress),p);
+            p.setColor(accent());c.drawCircle(tx,y,dp(11+3*progress),p);
             p.setColor(Color.WHITE);c.drawCircle(tx,y,dp(4),p);
         }
         public boolean onTouchEvent(android.view.MotionEvent e){
@@ -194,12 +198,12 @@ public class LockActivity extends Activity {
                 case android.view.MotionEvent.ACTION_UP:
                 case android.view.MotionEvent.ACTION_CANCEL:
                     dragging=false;
-                    if(progress>0.72f){progress=1f;invalidate();postDelayed(()->{if(onUnlock!=null)onUnlock.run();},120);}
+                    if(progress>0.62f){progress=1f;invalidate();postDelayed(()->{if(onUnlock!=null)onUnlock.run();},120);}
                     else{ // spring back
                         final float from=progress;final long t0=System.currentTimeMillis();
                         Runnable anim=new Runnable(){public void run(){
-                            float k=Math.min(1f,(System.currentTimeMillis()-t0)/240f);
-                            progress=from*(1f-k);invalidate();
+                            float k=Math.min(1f,(System.currentTimeMillis()-t0)/320f); float e=1f-(float)Math.pow(1f-k,3);
+                            progress=from*(1f-e);invalidate();
                             if(k<1f)postDelayed(this,16);}};
                         post(anim);
                     }

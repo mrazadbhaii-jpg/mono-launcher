@@ -804,7 +804,7 @@ public class MainActivity extends Activity {
 
     Bitmap iconBitmap(App a) { try {
         if (iconCache.size() > 400) iconCache.clear();
-        String key = a.pkg + "|" + iconMode + "|" + accent() + "|" + (redTouch?redIntensity:0);
+        String key = a.pkg + "|v22|" + iconMode + "|" + accent() + "|" + (redTouch?redIntensity:0);
         Bitmap cached = iconCache.get(key);
         if (cached != null) return cached;
         int size = dp(56);
@@ -820,16 +820,16 @@ public class MainActivity extends Activity {
                 ColorMatrix m = new ColorMatrix(); m.setSaturation(0f);
                 d.setColorFilter(new ColorMatrixColorFilter(m));
                 d.setBounds(0, 0, size, size); d.draw(tc);
-                int gridN = 18; float step = size / (float) gridN;
+                int gridN = 24; float step = size / (float) gridN;
                 Paint dotP = new Paint(Paint.ANTI_ALIAS_FLAG);
                 for (int gy = 0; gy < gridN; gy++) for (int gx = 0; gx < gridN; gx++) {
                     int px = tmp.getPixel(Math.min(size-1,(int)((gx+0.5f)*step)),
                                           Math.min(size-1,(int)((gy+0.5f)*step)));
                     int al = Color.alpha(px); if (al < 40) continue;
                     float lum = (0.299f*Color.red(px)+0.587f*Color.green(px)+0.114f*Color.blue(px)) / 255f;
-                    float strength = (al/255f) * (0.35f + 0.65f*lum);
-                    dotP.setColor(Color.argb(Math.round(70+185*strength), 255, 255, 255));
-                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(1f, step*0.42f*strength), dotP);
+                    float strength = (al/255f) * (0.18f + 0.82f*lum); if(strength<0.16f) continue;
+                    dotP.setColor(Color.argb(Math.round(45+210*strength), 255, 255, 255));
+                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(0.8f, step*0.36f*strength), dotP);
                 }
                 tmp.recycle();
             } else {
@@ -858,15 +858,15 @@ public class MainActivity extends Activity {
     View appCell(App a, boolean inGrid, int fixedWidthDp) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL); cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(dp(2), dp(6), dp(2), dp(6));
+        cell.setPadding(dp(1), dp(5), dp(1), dp(5));
         cell.setBackground(ripple(null)); // v4 anti-lag: no per-cell card drawable
         FrameLayout iconBox = new FrameLayout(this);
         int iconSize = dp(iconSizePref);
         iconBox.setLayoutParams(new LinearLayout.LayoutParams(iconSize, iconSize));
-        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : (theme == 0 ? Color.rgb(24,24,24) : Color.argb(90, 30, 30, 30)), redTouch ? Color.argb(90 + redIntensity, 255, 45, 32) : cardStroke(), shapeRadius()));
+        iconBox.setBackground(box(theme == 3 ? Color.rgb(238,238,238) : Color.rgb(8,8,8), redTouch ? Color.argb(70 + redIntensity, 255, 45, 32) : Color.rgb(42,42,42), shapeRadius()));
         ImageView iv = new ImageView(this);
         iv.setImageBitmap(iconBitmap(a));
-        int pad = dp(9);
+        int pad = dp(7);
         iv.setPadding(pad, pad, pad, pad);
         iconBox.addView(iv, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
         cell.addView(iconBox);
