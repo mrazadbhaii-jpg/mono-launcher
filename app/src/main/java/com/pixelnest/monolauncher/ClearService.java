@@ -24,12 +24,12 @@ public class ClearService extends AccessibilityService {
             if(OverlayService.instance==null || volHoldDir==0) return;
             volHoldTick++;
             // hold: starts gentle then clearly fast (user-friendly ramp)
-            int step = volHoldTick<=2?1 : volHoldTick<=5?2 : volHoldTick<=9?4 : volHoldTick<=14?7 : 10;
+            int step = volHoldTick==1?2 : volHoldTick==2?3 : volHoldTick<=4?5 : volHoldTick<=7?8 : 12;
             OverlayService.instance.adjustVolume(volHoldDir, step);
-            long delay = volHoldTick<=2?240 : volHoldTick<=5?170 : volHoldTick<=9?120 : 85;
+            long delay = volHoldTick<=2?110 : volHoldTick<=4?85 : 65;
             handler.postDelayed(this, delay);
         }};
-        handler.postDelayed(volHold, 380); // light click (<380ms) = exactly 1%
+        handler.postDelayed(volHold, 260); // light click (<260ms) = exactly 1%; hold then rises clearly fast
     }
 
     @Override protected void onServiceConnected() {

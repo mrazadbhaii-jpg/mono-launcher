@@ -833,7 +833,7 @@ public class MainActivity extends Activity {
 
     Bitmap iconBitmap(App a) { try {
         if (iconCache.size() > 400) iconCache.clear();
-        String key = a.pkg + "|v22u-plaindot|" + iconMode;
+        String key = a.pkg + "|v22u-sparsedot|" + iconMode;
         Bitmap cached = iconCache.get(key);
         if (cached != null) return cached;
         int size = dp(56);
@@ -849,17 +849,17 @@ public class MainActivity extends Activity {
                 ColorMatrix m = new ColorMatrix(); m.setSaturation(0f);
                 d.setColorFilter(new ColorMatrixColorFilter(m));
                 d.setBounds(0, 0, size, size); d.draw(tc);
-                int gridN = 24; float step = size / (float) gridN;
+                int gridN = 15; float step = size / (float) gridN;
                 Paint dotP = new Paint(Paint.ANTI_ALIAS_FLAG);
                 for (int gy = 0; gy < gridN; gy++) for (int gx = 0; gx < gridN; gx++) {
                     int px = tmp.getPixel(Math.min(size-1,(int)((gx+0.5f)*step)),
                                           Math.min(size-1,(int)((gy+0.5f)*step)));
                     int al = Color.alpha(px); if (al < 40) continue;
                     float lum = (0.299f*Color.red(px)+0.587f*Color.green(px)+0.114f*Color.blue(px)) / 255f;
-                    float strength = (al/255f) * (0.18f + 0.82f*lum); if(strength<0.16f) continue;
+                    float strength = (al/255f) * (0.18f + 0.82f*lum); if(strength<0.22f) continue;
                     // plain black/white dots only - no red/blue speckles
                     dotP.setColor(Color.argb(Math.round(45+210*strength), 255, 255, 255));
-                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(0.8f, step*0.36f*strength), dotP);
+                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(0.9f, step*0.30f*strength), dotP);
                 }
                 tmp.recycle();
             } else {

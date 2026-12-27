@@ -285,13 +285,13 @@ public class OverlayService extends Service {
                 rep[0] = new Runnable() {
                     public void run() {
                         tick[0]++;
-                        int step = tick[0] <= 2 ? 1 : tick[0] <= 5 ? 2 : tick[0] <= 9 ? 4 : tick[0] <= 14 ? 7 : 10;
+                        int step = tick[0] == 1 ? 2 : tick[0] == 2 ? 3 : tick[0] <= 4 ? 5 : tick[0] <= 7 ? 8 : 12;
                         setPercent(stream, targetPct(stream) + dir * step);
                         updateVolumePanel(); scheduleHideVolume();
-                        handler.postDelayed(this, tick[0] <= 2 ? 240 : tick[0] <= 5 ? 170 : tick[0] <= 9 ? 120 : 85);
+                        handler.postDelayed(this, tick[0] <= 2 ? 110 : tick[0] <= 4 ? 85 : 65);
                     }
                 };
-                handler.postDelayed(rep[0], 380);
+                handler.postDelayed(rep[0], 260);
                 return true;
             }
             if (e.getAction() == MotionEvent.ACTION_UP || e.getAction() == MotionEvent.ACTION_CANCEL) {
@@ -346,8 +346,8 @@ public class OverlayService extends Service {
 
         // v20: long vertical dot bar
         volBar = new VolumeBar(c);
-        int volH = prefs.getInt("volumeSize",1)==0?150:prefs.getInt("volumeSize",1)==2?215:182;
-        card.addView(volBar, new LinearLayout.LayoutParams(dp(28), dp(volH)));
+        int volH = prefs.getInt("volumeSize",1)==0?142:prefs.getInt("volumeSize",1)==2?198:168;
+        card.addView(volBar, new LinearLayout.LayoutParams(dp(22), dp(volH)));
 
         volPct = tv(c, "0%", 16, Color.WHITE, true);
         volPct.setGravity(Gravity.CENTER);
@@ -407,7 +407,7 @@ public class OverlayService extends Service {
         closeVol.setOnClickListener(v -> hideVolume());
         card.addView(closeVol);
 
-        WindowManager.LayoutParams lp = overlayParams(dp(volExpanded ? 238 : 78),
+        WindowManager.LayoutParams lp = overlayParams(dp(volExpanded ? 238 : 68),
                 WindowManager.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
         lp.x = dp(6);
         try { wm.addView(card, lp); volumeView = card; } catch (Exception ignored) { return; }
@@ -459,15 +459,15 @@ public class OverlayService extends Service {
         @Override protected void onDraw(Canvas canvas) {
             if (shown < 0) shown = fraction;
             float diff = fraction - shown;
-            if (Math.abs(diff) > 0.0015f) { shown += diff * 0.32f; glow = Math.min(1f, glow + 0.25f); postInvalidateOnAnimation(); }
+            if (Math.abs(diff) > 0.0015f) { shown += diff * 0.58f; glow = Math.min(1f, glow + 0.25f); postInvalidateOnAnimation(); }
             else { shown = fraction; glow *= 0.82f; if (glow > 0.03f) postInvalidateOnAnimation(); }
             // thin straight track
-            p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeWidth(dp(2));
+            p.setStrokeCap(Paint.Cap.ROUND); p.setStrokeWidth(dp(3.5f));
             p.setColor(Color.rgb(38,38,38));
             float[] b = pointAt(0), tp = pointAt(1), hd = pointAt(shown);
             canvas.drawLine(b[0], b[1], tp[0], tp[1], p);
             p.setColor(Color.WHITE); canvas.drawLine(b[0], b[1], hd[0], hd[1], p);
-            int dots = 41;
+            int dots = 21;
             for (int i = 0; i < dots; i++) {
                 float t = i / (float) (dots - 1);
                 float[] pt = pointAt(t);
@@ -475,7 +475,7 @@ public class OverlayService extends Service {
                 boolean head = Math.abs(t - shown) < 1f / (dots - 1);
                 if (head && glow > 0.03f) { p.setColor(Color.argb(Math.round(90*glow),255,45,32)); canvas.drawCircle(pt[0], pt[1], dp(9), p); }
                 p.setColor(head ? accent() : lit ? Color.WHITE : Color.rgb(48, 48, 48));
-                canvas.drawCircle(pt[0], pt[1], head ? dp(4.2f) : lit ? dp(2.1f) : dp(1.4f), p);
+                canvas.drawCircle(pt[0], pt[1], head ? dp(5f) : lit ? dp(2.6f) : dp(1.8f), p);
             }
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
