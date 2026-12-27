@@ -87,7 +87,7 @@ public class ClearService extends AccessibilityService {
             CharSequence pkgCs = event.getPackageName();
             String pkg = pkgCs == null ? "" : pkgCs.toString();
             CharSequence clsCs = event.getClassName();
-            String cls = clsCs == null ? "" : clsCs.toLowerCase(Locale.ENGLISH);
+            String cls = clsCs == null ? "" : clsCs.toString().toLowerCase(Locale.ENGLISH);
             android.content.SharedPreferences pr = getSharedPreferences("mono", MODE_PRIVATE);
             boolean shade = pkg.contains("systemui")
                     && (cls.contains("notificationshade") || cls.contains("shade")
