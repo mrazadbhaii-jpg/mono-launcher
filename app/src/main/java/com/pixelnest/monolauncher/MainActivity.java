@@ -531,6 +531,16 @@ public class MainActivity extends Activity {
         tbp.setMargins(dp(10), 0, 0, 0); themeBtn.setLayoutParams(tbp);
         top.addView(themeBtn);
         root.addView(top);
+        String ft = floatText();
+        TextView floatTv = tv(ft.isEmpty() ? "✎ TAP TO ADD FLOATING TEXT" : ft, ft.isEmpty() ? 9 : 12, ft.isEmpty() ? dim() : accent(), true);
+        floatTv.setLetterSpacing(0.22f);
+        floatTv.setPadding(dp(10), dp(6), dp(10), dp(6));
+        floatTv.setBackground(box(Color.argb(28,255,255,255), cardStroke(), 18));
+        LinearLayout.LayoutParams ftp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        ftp.topMargin = dp(10); floatTv.setLayoutParams(ftp);
+        floatTv.setOnClickListener(v -> editFloatText());
+        floatTv.setOnLongClickListener(v -> { editFloatText(); return true; });
+        root.addView(floatTv);
 
         // ---- Premium top widget (customizable) ----
         LinearLayout widget = new LinearLayout(this);
@@ -833,7 +843,7 @@ public class MainActivity extends Activity {
 
     Bitmap iconBitmap(App a) { try {
         if (iconCache.size() > 400) iconCache.clear();
-        String key = a.pkg + "|v22u-sparsedot|" + iconMode;
+        String key = a.pkg + "|v22final-lightdot|" + iconMode;
         Bitmap cached = iconCache.get(key);
         if (cached != null) return cached;
         int size = dp(56);
@@ -849,17 +859,17 @@ public class MainActivity extends Activity {
                 ColorMatrix m = new ColorMatrix(); m.setSaturation(0f);
                 d.setColorFilter(new ColorMatrixColorFilter(m));
                 d.setBounds(0, 0, size, size); d.draw(tc);
-                int gridN = 15; float step = size / (float) gridN;
+                int gridN = 11; float step = size / (float) gridN;
                 Paint dotP = new Paint(Paint.ANTI_ALIAS_FLAG);
                 for (int gy = 0; gy < gridN; gy++) for (int gx = 0; gx < gridN; gx++) {
                     int px = tmp.getPixel(Math.min(size-1,(int)((gx+0.5f)*step)),
                                           Math.min(size-1,(int)((gy+0.5f)*step)));
                     int al = Color.alpha(px); if (al < 40) continue;
                     float lum = (0.299f*Color.red(px)+0.587f*Color.green(px)+0.114f*Color.blue(px)) / 255f;
-                    float strength = (al/255f) * (0.18f + 0.82f*lum); if(strength<0.22f) continue;
+                    float strength = (al/255f) * (0.18f + 0.82f*lum); if(strength<0.30f) continue;
                     // plain black/white dots only - no red/blue speckles
-                    dotP.setColor(Color.argb(Math.round(45+210*strength), 255, 255, 255));
-                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(0.9f, step*0.30f*strength), dotP);
+                    dotP.setColor(Color.argb(Math.round(30+165*strength), 255, 255, 255));
+                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(0.8f, step*0.24f*strength), dotP);
                 }
                 tmp.recycle();
             } else {
@@ -1273,13 +1283,24 @@ public class MainActivity extends Activity {
         p.setMargins(0, 0, dp(8), 0); t.setLayoutParams(p);
         return t;
     }
+    String floatText() { return prefs.getString("floatText", ""); }
+    void editFloatText() {
+        EditText et = new EditText(this);
+        et.setText(floatText()); et.setSelection(et.getText().length());
+        et.setHint("Floating text, e.g. AZAD · FOCUS");
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("Floating text · MONO-র নিচে").setView(et)
+            .setPositiveButton("Save", (d,w) -> { prefs.edit().putString("floatText", et.getText().toString().trim()).apply(); rebuild(); })
+            .setNegativeButton("Cancel", null).show();
+    }
     void featureGuide() {
         String g =
         "★ MONO AMAZING FEATURES — কোথা থেকে কী use করবেন\n\n" +
         "• Screenshot: ◎ SHOT chip, অথবা clock widget-এ তিন আঙুল tap, অথবা /shot command (Accessibility ON লাগবে)\n" +
         "• Volume: volume button → লম্বা vertical dot panel; হালকা press = 1%, ধরে রাখলে fast বাড়বে/কমবে\n" +
         "• Mode button: volume panel-এর উপরে একটাই button — tap করলেই NORMAL → VIBRATE → SILENT\n" +
-        "• SETTINGS · ALL VOLUMES: volume panel-এর নিচে চাপলে Media/Ring/Alarm/Notification/Call\n" +
+        "• MORE: volume panel-এর নিচে MORE চাপলে NORMAL/VIBRATE/SILENT + Media/Ring/Alarm/Notification/Call\n" +
+        "• Floating text: MONO-র নিচের text-এ tap করে নিজের লেখা বসান\n" +
         "• Lock: কালো Nothing dot clock, নিচের লাল dot টেনে ডান দিকে নিলেই আসল password; notification card-ও দেখাবে\n" +
         "• Torch: clock-এর উপর double-tap করলেই flashlight ON/OFF\n" +
         "• All Customization: Mono app খুললেই সরাসরি customization, অথবা widget long-press / ✦ ALL CUSTOMIZATION chip\n" +
@@ -1329,6 +1350,9 @@ public class MainActivity extends Activity {
         TextView gnote = tv("Torch=clock double-tap · Screenshot=◎ SHOT chip / তিন আঙুল tap · Hide/Rename/Pin=app long-press · Sort/Backup/Haptic=নিচে section · Volume=volume button (ছোট curved dot, 1% step) · Modes=NORMAL/SILENT/VIBRATE · ALL VOLUMES=নিচে expand", 11, dim(), false);
         LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         gp.topMargin=dp(10); gnote.setLayoutParams(gp); body.addView(gnote);
+        LinearLayout rFloat = optRow(body, "FLOATING TEXT · MONO-র নিচে");
+        rFloat.addView(optChip(floatText().isEmpty() ? "✎ Floating text লিখুন" : "✎ " + floatText(), true, v -> { if(holder[0]!=null)holder[0].dismiss(); editFloatText(); }));
+        rFloat.addView(optChip("Clear", false, v -> { prefs.edit().putString("floatText","").apply(); refresh.run(); }));
         LinearLayout rMoto = optRow(body, "MOTO CUSTOMIZATION · PHONE SETTINGS");
         rMoto.addView(optChip("Moto app খুলুন", false, v -> openMoto("com.motorola.motocare","com.motorola.ccc.notification","com.motorola.actions","com.motorola.personalize")));
         rMoto.addView(optChip("Moto Actions / Gestures", false, v -> openMoto("com.motorola.actions","com.motorola.moto")));
