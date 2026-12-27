@@ -440,6 +440,16 @@ public class OverlayService extends Service {
     }
     void hideShutter() { removeView(shutterView); shutterView = null; }
 
+    boolean hotspotOn() {
+        try {
+            android.net.wifi.WifiManager w = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (w == null) return false;
+            java.lang.reflect.Method mm = w.getClass().getDeclaredMethod("isWifiApEnabled");
+            mm.setAccessible(true);
+            Object r = mm.invoke(w);
+            return r instanceof Boolean && (Boolean) r;
+        } catch (Exception e) { return false; }
+    }
     boolean wifiOn() {
         try {
             android.net.wifi.WifiManager w = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
