@@ -220,7 +220,7 @@ public class MainActivity extends Activity {
         mode = prefs.getInt("mode", 0);
         redTouch = prefs.getBoolean("redTouch", true);
         redIntensity = prefs.getInt("redIntensity", 35); // 0 normal Nothing, 1 command terminal
-        showRecent=prefs.getBoolean("showRecent",true); showDock=prefs.getBoolean("showDock",true);
+        showRecent=prefs.getBoolean("showRecent",true); showDock=false; prefs.edit().putBoolean("showDock",false).apply(); // v17 dock removed
         haptics=prefs.getBoolean("haptics",true); launchAnim=prefs.getBoolean("launchAnim",true);
         sortMode=prefs.getInt("sortMode",0); //0 A-Z 1 most used 2 recent
     }
@@ -600,6 +600,7 @@ public class MainActivity extends Activity {
         hsv.setHorizontalScrollBarEnabled(false);
         LinearLayout actions = new LinearLayout(this);
         actions.addView(chip("✦ CUSTOMIZE", v -> customize()));
+        actions.addView(chip("? GUIDE · কোথা থেকে কী", v -> featureGuide()));
         actions.addView(chip("> COMMAND", v -> { mode=1; save("mode",1); rebuild(); }));
         actions.addView(chip(editMode ? "✓ DONE EDIT" : "✥ EDIT LAYOUT", v -> { editMode=!editMode; rebuild(); if(editMode) Toast.makeText(this,"Drag anywhere · pinch = size+rotate · tap = sliders",Toast.LENGTH_LONG).show(); }));
         actions.addView(chip("SET DEFAULT", v -> setDefault()));
@@ -663,35 +664,12 @@ public class MainActivity extends Activity {
         applyTransform(pinnedBox, "section:pinned");
         applyTransform(folderBox, "section:folders");
         applyTransform(allAppsBox, "section:allapps");
-        TextView foot = tv("Mono Launcher v16 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v17 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
         root.addView(foot);
 
-        if(showDock && !editMode){
-            LinearLayout dock=new LinearLayout(this); dock.setGravity(Gravity.CENTER);
-            dock.setPadding(dp(10),dp(8),dp(10),dp(10));
-            dock.setBackground(box(Color.argb(235,13,13,13),cardStroke(),28));
-            String[][] dockItems={{"☎","CALL"},{"◉","CAMERA"},{"⌕","SEARCH"},{"⚙","SETTINGS"}};
-            for(String[] di:dockItems){
-                TextView b=tv(di[0]+"\n"+di[1],10,fg(),true); b.setGravity(Gravity.CENTER);
-                b.setPadding(dp(8),dp(6),dp(8),dp(6));
-                b.setOnClickListener(v->{
-                    if(haptics) v.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);
-                    try{
-                        if(di[1].equals("CALL")) startActivity(new Intent(Intent.ACTION_DIAL));
-                        else if(di[1].equals("CAMERA")) startActivity(new Intent(android.provider.MediaStore.ACTION_IMAGE_CAPTURE));
-                        else if(di[1].equals("SEARCH")){ if(search!=null){search.requestFocus(); android.view.inputmethod.InputMethodManager imm=(android.view.inputmethod.InputMethodManager)getSystemService(INPUT_METHOD_SERVICE); imm.showSoftInput(search,0);} }
-                        else startActivity(new Intent(Settings.ACTION_SETTINGS));
-                    }catch(Exception ignored){}
-                });
-                dock.addView(b,new LinearLayout.LayoutParams(0,ViewGroup.LayoutParams.WRAP_CONTENT,1));
-            }
-            FrameLayout.LayoutParams dlp=new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT,Gravity.BOTTOM);
-            dlp.setMargins(dp(18),0,dp(18),dp(16)); dock.setLayoutParams(dlp); frame.addView(dock);
-            root.setPadding(dp(20),dp(30),dp(20),dp(110));
-        }
         setContentView(frame);
         root.setFocusable(true); root.setFocusableInTouchMode(true); root.requestFocus();
         if (search != null) search.clearFocus();
@@ -1273,6 +1251,26 @@ public class MainActivity extends Activity {
         p.setMargins(0, 0, dp(8), 0); t.setLayoutParams(p);
         return t;
     }
+    void featureGuide() {
+        String g =
+        "FEATURE GUIDE — কোথা থেকে কী use করবেন\n\n" +
+        "• Torch: উপরের clock widget-এ double-tap\n" +
+        "• Customize: widget long-press, অথবা ✦ CUSTOMIZE chip\n" +
+        "• Hide / Rename app: app-এ long-press → Hide / Rename\n" +
+        "• Pin app: app long-press → Pin (উপরে PINNED-এ থাকবে)\n" +
+        "• Recent apps: PINNED/FOLDERS-এর নিচে RECENT row (Customize → V17 থেকে ON/OFF)\n" +
+        "• Sort: Customize → V17 → Sort A-Z / Most used / Recent\n" +
+        "• Search: উপরের search bar, Enter = প্রথম result, fuzzy search চলে\n" +
+        "• Backup/Restore: Customize → V17 → Backup (copy) / Restore (clipboard)\n" +
+        "• Haptic / Animation: Customize → V17 → ON/OFF\n" +
+        "• Volume: volume button → curved dot panel, +/- = 1% করে, ALL VOLUMES-এ Media/Ring/Alarm/Notification/Call\n" +
+        "• Vibration: volume panel-এর একদম উপরে ≋ VIBRATION button\n" +
+        "• Edit layout: ✥ EDIT LAYOUT → drag / pinch / tap sliders\n" +
+        "• Command mode: > COMMAND chip → /help লিখুন\n" +
+        "• Lock clock: screen lock করলে Nothing dot clock, swipe up = আসল password";
+        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
+            .setTitle("? GUIDE · কোথা থেকে কী").setMessage(g).setPositiveButton("বুঝেছি", null).show();
+    }
     void customize() {
         ScrollView sv = new ScrollView(this);
         LinearLayout body = new LinearLayout(this);
@@ -1288,6 +1286,11 @@ public class MainActivity extends Activity {
         rMode.addView(optChip("Reset layout", false, v -> { if(holder[0]!=null)holder[0].dismiss(); resetLayout(); }));
         rMode.addView(optChip("Overlay setup checklist", Settings.canDrawOverlays(this) && ClearService.instance!=null, v -> { if(holder[0]!=null)holder[0].dismiss(); overlaySetup(); }));
 
+        LinearLayout rg = optRow(body, "? FEATURE GUIDE · কোথা থেকে কী USE করবেন");
+        rg.addView(optChip("? GUIDE খুলুন — সব feature কোথায়", true, v -> featureGuide()));
+        TextView gnote = tv("Torch=widget double-tap · Hide/Rename/Pin=app long-press · Recent/Sort/Backup/Haptic=নিচে V17 section · Volume=volume button (curved dot, 1% step, ALL VOLUMES) · Vibration=volume panel-এর উপরে", 11, dim(), false);
+        LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+        gp.topMargin=dp(10); gnote.setLayoutParams(gp); body.addView(gnote);
         LinearLayout r1 = optRow(body, "THEME");
         for (int i = 0; i < 4; i++) {
             final int idx = i;
@@ -1406,7 +1409,7 @@ public class MainActivity extends Activity {
             rc.addView(optChip(clockStyles[i], clockStyle == idx, v -> { clockStyle = idx; save("clockStyle", idx); refresh.run(); })); }
         rc.addView(optChip("Seconds " + (clockSeconds ? "ON" : "OFF"), clockSeconds, v -> { clockSeconds = !clockSeconds; saveB("clockSeconds", clockSeconds); refresh.run(); }));
         rc.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
-        TextView note = tv("v16: 10 launcher improvements — gestures, hide, recent, smart sort, fuzzy search, rename, backup/restore, dock, at-a-glance, haptic/animation. v15: Top shutter/control bar, Dynamic Island, Clear All ar Mono PIN/login permanently removed. Pinned apps upore, folders tar niche, sob apps serial compact grid-e. Lock screen-e shudhu Nothing dot clock, swipe up = phone-er asol password. Volume bar flat wide Nothing style.", 11, dim(), false);
+        TextView note = tv("v17: bottom dock (Call/Camera/Search/Settings long bar) permanently removed. Volume = curved dot-dot panel, +/- 1% step, ALL VOLUMES (Media/Ring/Alarm/Notification/Call), vibration toggle on top. Feature guide: home ? GUIDE chip. Pinned upore, folders tar niche, lock-e shudhu Nothing dot clock.", 11, dim(), false);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         np.topMargin = dp(16); note.setLayoutParams(np); body.addView(note);
 
@@ -1482,9 +1485,8 @@ public class MainActivity extends Activity {
         TextView bnote=tv("Battery saver ON thakle rain animation bondho, clock 1 minute por por update, app rescan 5 minute, overlay polling nei (event-driven).",11,dim(),false);
         LinearLayout.LayoutParams bnp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         bnp.topMargin=dp(12); bnote.setLayoutParams(bnp); body.addView(bnote);
-        LinearLayout rv16 = optRow(body, "V16 · LAUNCHER IMPROVEMENTS");
+        LinearLayout rv16 = optRow(body, "V17 · RECENT / SORT / BACKUP / HAPTIC (GUIDE: ? GUIDE chip)");
         rv16.addView(optChip("Recent row " + (showRecent?"ON":"OFF"), showRecent, v->{showRecent=!showRecent;saveB("showRecent",showRecent);refresh.run();}));
-        rv16.addView(optChip("Bottom dock " + (showDock?"ON":"OFF"), showDock, v->{showDock=!showDock;saveB("showDock",showDock);refresh.run();}));
         rv16.addView(optChip("Haptic " + (haptics?"ON":"OFF"), haptics, v->{haptics=!haptics;saveB("haptics",haptics);refresh.run();}));
         rv16.addView(optChip("Launch animation " + (launchAnim?"ON":"OFF"), launchAnim, v->{launchAnim=!launchAnim;saveB("launchAnim",launchAnim);refresh.run();}));
         String[] sortNames={"Sort A-Z","Sort most used","Sort recent"};
@@ -1492,7 +1494,7 @@ public class MainActivity extends Activity {
         rv16.addView(optChip("Unhide all apps ("+hiddenApps().size()+")", false, v->{prefs.edit().remove("hiddenApps").apply();refresh.run();}));
         rv16.addView(optChip("Backup settings (copy)", false, v->backupSettings()));
         rv16.addView(optChip("Restore settings (clipboard)", false, v->{if(holder[0]!=null)holder[0].dismiss();restoreSettings();}));
-        TextView v16note=tv("Gestures: widget double-tap = torch, widget long-press = Customize. App long-press = rename/hide. Search Enter = first result, fuzzy search chole.",11,dim(),false);
+        TextView v16note=tv("কোথা থেকে কী: Torch=widget double-tap · Customize=widget long-press · Hide/Rename/Pin=app long-press · Search Enter=first result · Volume button=curved dot panel (1% step) · Vibration=volume panel top. Bottom dock v17-te permanently removed.",11,dim(),false);
         LinearLayout.LayoutParams v16p=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         v16p.topMargin=dp(12); v16note.setLayoutParams(v16p); body.addView(v16note);
         LinearLayout rh = optRow(body, "HACKER CUSTOMIZATION");

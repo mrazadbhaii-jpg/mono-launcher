@@ -43,7 +43,7 @@ import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-/** v15 overlay: ONLY small volume panel + clock-only lock trigger.
+/** v17 overlay: curved dot volume (all streams, vibration) + clock-only lock.
  * Top shutter/control bar permanently removed. */
 public class OverlayService extends Service {
     public static OverlayService instance;
@@ -64,6 +64,7 @@ public class OverlayService extends Service {
     // could re-show the panel after it hid -> panel looked stuck).
     final Runnable hideVolumeLater = this::hideVolume;
     int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
+    float dp(float v) { return v * getResources().getDisplayMetrics().density; }
     boolean pref(String k, boolean def) { return prefs.getBoolean(k, def); }
     int accent() {
         int a = prefs.getInt("accent", 0);
@@ -216,114 +217,242 @@ public class OverlayService extends Service {
         try { wm.removeView(v); } catch (Exception ignored) {}
     }
 
-    // ---------- Volume panel overlay ----------
+    // ---------- Volume panel overlay (v17 curved dot-dot) ----------
+    static final int[] VOL_STREAMS = {AudioManager.STREAM_MUSIC, AudioManager.STREAM_RING,
+            AudioManager.STREAM_ALARM, AudioManager.STREAM_NOTIFICATION, AudioManager.STREAM_VOICE_CALL};
+    static final String[] VOL_NAMES = {"MEDIA", "RING", "ALARM", "NOTIFY", "CALL"};
+    boolean volExpanded = true;
+    TextView vibBtn;
+    DotTrack[] rowTracks = new DotTrack[5];
+    TextView[] rowPcts = new TextView[5];
+
     int currentStream() {
         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
         return (am != null && am.isMusicActive()) ? AudioManager.STREAM_MUSIC : AudioManager.STREAM_RING;
     }
-    public void adjustVolume(int direction) {
-        // direction: +1 up, -1 down, 0 mute toggle. Called from accessibility key filter,
-        // so the system volume UI never appears — only Mono's panel.
+    int actualPct(int stream) {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) return 0;
+        int max = Math.max(1, am.getStreamMaxVolume(stream));
+        return Math.round(am.getStreamVolume(stream) * 100f / max);
+    }
+    int targetPct(int stream) {
+        int actual = actualPct(stream);
+        int saved = prefs.getInt("volPct_" + stream, -1);
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (saved < 0 || am == null) return actual;
+        int max = Math.max(1, am.getStreamMaxVolume(stream));
+        // if saved target maps to current index, keep precise % (12/13/14...)
+        if (Math.round(saved * max / 100f) == am.getStreamVolume(stream)) return saved;
+        return actual; // changed elsewhere -> resync
+    }
+    void setPercent(int stream, int pct) {
+        pct = Math.max(0, Math.min(100, pct));
         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
         if (am == null) return;
+        int max = Math.max(1, am.getStreamMaxVolume(stream));
+        try { am.setStreamVolume(stream, Math.round(pct * max / 100f), 0); } catch (Exception ignored) {}
+        prefs.edit().putInt("volPct_" + stream, pct).apply();
+    }
+    public void adjustVolume(int direction) {
+        // v17: hardware +/- = exactly 1% step (12 -> 13 -> 14), smooth slight change
         volStream = currentStream();
-        if (direction == 0) {
-            am.adjustStreamVolume(volStream, AudioManager.ADJUST_TOGGLE_MUTE, 0);
-        } else {
-            am.adjustStreamVolume(volStream,
-                    direction > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
-        }
+        if (direction == 0) setPercent(volStream, targetPct(volStream) == 0 ? 50 : 0);
+        else setPercent(volStream, targetPct(volStream) + direction);
         showVolumePanel(volStream);
+    }
+    void toggleVibration() {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        if (am == null) return;
+        try {
+            int mode = am.getRingerMode();
+            am.setRingerMode(mode == AudioManager.RINGER_MODE_VIBRATE
+                    ? AudioManager.RINGER_MODE_NORMAL : AudioManager.RINGER_MODE_VIBRATE);
+        } catch (Exception e) {
+            Toast.makeText(this, "Vibration change holo na — DND permission lagte pare", Toast.LENGTH_SHORT).show();
+        }
+        updateVolumePanel(); scheduleHideVolume();
     }
     public void showVolumePanel(int stream) {
         if (!Settings.canDrawOverlays(this)) return;
         if (!pref("overlayEnabled", false) || !pref("overlayVolume", true)) { hideVolume(); return; }
         volStream = stream;
+        volExpanded = pref("volExpanded", true);
         volumeShownAt = System.currentTimeMillis();
         if (volumeView != null) { updateVolumePanel(); scheduleHideVolume(); return; }
         Context c = themed();
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(8), dp(10), dp(8), dp(10));
-        card.setBackground(box(Color.rgb(5, 5, 5), Color.rgb(58, 58, 58), 14)); // flat Nothing card
+        card.setPadding(dp(14), dp(12), dp(14), dp(12));
+        card.setBackground(box(Color.rgb(5, 5, 5), Color.rgb(58, 58, 58), 26));
 
-        TextView closeVol = tv(c, "✕", 9, Color.rgb(170, 170, 170), true);
-        closeVol.setGravity(Gravity.CENTER); closeVol.setPadding(dp(7), dp(0), dp(7), dp(0));
-        closeVol.setOnClickListener(v -> hideVolume()); // manual escape if it ever sticks
-        card.addView(closeVol);
-        TextView plus = tv(c, "+", 14, Color.WHITE, true);
-        plus.setGravity(Gravity.CENTER); plus.setPadding(dp(7), dp(1), dp(7), dp(1));
-        plus.setOnClickListener(v -> adjustVolume(1));
-        card.addView(plus);
+        // vibration on top
+        vibBtn = tv(c, "", 11, Color.WHITE, true);
+        vibBtn.setGravity(Gravity.CENTER); vibBtn.setLetterSpacing(0.12f);
+        vibBtn.setPadding(dp(12), dp(9), dp(12), dp(9));
+        vibBtn.setBackground(box(Color.rgb(22, 22, 22), Color.rgb(52, 52, 52), 20));
+        vibBtn.setOnClickListener(v -> toggleVibration());
+        card.addView(vibBtn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
 
-        volBar = new VolumeBar(c);
-        int volH = prefs.getInt("volumeSize",1)==0?88:prefs.getInt("volumeSize",1)==2?136:112; // slightly bigger
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(34), dp(volH)); // flat/wide bar
-        blp.topMargin = dp(3); blp.bottomMargin = dp(3);
-        volBar.setLayoutParams(blp);
-        card.addView(volBar);
-
-        volPct = tv(c, "0%", 10, Color.WHITE, true);
+        // curved dot arc + percent
+        LinearLayout arcRow = new LinearLayout(c);
+        arcRow.setOrientation(LinearLayout.HORIZONTAL); arcRow.setGravity(Gravity.CENTER_VERTICAL);
+        LinearLayout left = new LinearLayout(c);
+        left.setOrientation(LinearLayout.VERTICAL); left.setGravity(Gravity.CENTER);
+        TextView plus = tv(c, "+", 20, Color.WHITE, true);
+        plus.setGravity(Gravity.CENTER); plus.setPadding(dp(10), dp(2), dp(10), dp(2));
+        plus.setOnClickListener(v -> { setPercent(volStream, targetPct(volStream) + 1); updateVolumePanel(); scheduleHideVolume(); });
+        left.addView(plus);
+        volPct = tv(c, "0%", 24, Color.WHITE, true);
         volPct.setGravity(Gravity.CENTER);
-        card.addView(volPct);
-        TextView streamName = tv(c, stream == AudioManager.STREAM_MUSIC ? "MEDIA" : "RING", 7, Color.rgb(150, 150, 150), true);
-        streamName.setGravity(Gravity.CENTER); streamName.setLetterSpacing(0.2f);
-        card.addView(streamName);
+        left.addView(volPct);
+        TextView streamName = tv(c, streamLabel(stream), 8, Color.rgb(160, 160, 160), true);
+        streamName.setGravity(Gravity.CENTER); streamName.setLetterSpacing(0.25f);
+        left.addView(streamName);
+        TextView minus = tv(c, "−", 20, Color.WHITE, true);
+        minus.setGravity(Gravity.CENTER); minus.setPadding(dp(10), dp(2), dp(10), dp(2));
+        minus.setOnClickListener(v -> { setPercent(volStream, targetPct(volStream) - 1); updateVolumePanel(); scheduleHideVolume(); });
+        left.addView(minus);
+        arcRow.addView(left, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        volBar = new VolumeBar(c);
+        int volH = prefs.getInt("volumeSize",1)==0?150:prefs.getInt("volumeSize",1)==2?210:180;
+        arcRow.addView(volBar, new LinearLayout.LayoutParams(dp(74), dp(volH)));
+        LinearLayout.LayoutParams arp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+        arp.topMargin = dp(8); arcRow.setLayoutParams(arp);
+        card.addView(arcRow);
 
-        TextView minus = tv(c, "−", 14, Color.WHITE, true);
-        minus.setGravity(Gravity.CENTER); minus.setPadding(dp(7), dp(1), dp(7), dp(1));
-        minus.setOnClickListener(v -> adjustVolume(-1));
-        card.addView(minus);
+        TextView expand = tv(c, volExpanded ? "ALL VOLUMES  ▴" : "ALL VOLUMES  ▾", 10, accent(), true);
+        expand.setGravity(Gravity.CENTER); expand.setLetterSpacing(0.18f);
+        expand.setPadding(dp(10), dp(8), dp(10), dp(4));
+        expand.setOnClickListener(v -> {
+            prefs.edit().putBoolean("volExpanded", !volExpanded).apply();
+            hideVolume(); showVolumePanel(volStream);
+        });
+        card.addView(expand);
 
-        WindowManager.LayoutParams lp = overlayParams(
-                WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
-                Gravity.END | Gravity.CENTER_VERTICAL);
-        lp.x = dp(5);
+        if (volExpanded) {
+            for (int i = 0; i < VOL_STREAMS.length; i++) {
+                final int st = VOL_STREAMS[i];
+                LinearLayout row = new LinearLayout(c);
+                row.setOrientation(LinearLayout.HORIZONTAL); row.setGravity(Gravity.CENTER_VERTICAL);
+                row.setPadding(0, dp(5), 0, dp(5));
+                TextView lab = tv(c, VOL_NAMES[i], 9, Color.rgb(190, 190, 190), true);
+                lab.setLetterSpacing(0.14f);
+                row.addView(lab, new LinearLayout.LayoutParams(dp(58), ViewGroup.LayoutParams.WRAP_CONTENT));
+                TextView rm = tv(c, "−", 15, Color.WHITE, true);
+                rm.setGravity(Gravity.CENTER); rm.setPadding(dp(6), 0, dp(6), 0);
+                rm.setOnClickListener(v -> { setPercent(st, targetPct(st) - 1); updateVolumePanel(); scheduleHideVolume(); });
+                row.addView(rm);
+                DotTrack track = new DotTrack(c, st);
+                rowTracks[i] = track;
+                row.addView(track, new LinearLayout.LayoutParams(0, dp(26), 1));
+                TextView rp = tv(c, "+", 15, Color.WHITE, true);
+                rp.setGravity(Gravity.CENTER); rp.setPadding(dp(6), 0, dp(6), 0);
+                rp.setOnClickListener(v -> { setPercent(st, targetPct(st) + 1); updateVolumePanel(); scheduleHideVolume(); });
+                row.addView(rp);
+                TextView pct = tv(c, "0%", 11, Color.WHITE, true);
+                pct.setGravity(Gravity.END);
+                rowPcts[i] = pct;
+                row.addView(pct, new LinearLayout.LayoutParams(dp(40), ViewGroup.LayoutParams.WRAP_CONTENT));
+                card.addView(row, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT));
+            }
+        }
+        TextView closeVol = tv(c, "✕ CLOSE", 9, Color.rgb(150, 150, 150), true);
+        closeVol.setGravity(Gravity.CENTER); closeVol.setLetterSpacing(0.2f);
+        closeVol.setPadding(dp(10), dp(8), dp(10), dp(2));
+        closeVol.setOnClickListener(v -> hideVolume());
+        card.addView(closeVol);
+
+        WindowManager.LayoutParams lp = overlayParams(dp(volExpanded ? 262 : 168),
+                WindowManager.LayoutParams.WRAP_CONTENT, Gravity.END | Gravity.CENTER_VERTICAL);
+        lp.x = dp(6);
         try { wm.addView(card, lp); volumeView = card; } catch (Exception ignored) { return; }
         updateVolumePanel();
         scheduleHideVolume();
     }
+    String streamLabel(int stream) {
+        for (int i = 0; i < VOL_STREAMS.length; i++) if (VOL_STREAMS[i] == stream) return VOL_NAMES[i];
+        return "VOLUME";
+    }
     void updateVolumePanel() {
+        int pct = targetPct(volStream);
+        if (volPct != null) volPct.setText(pct + "%");
+        if (volBar != null) { volBar.fraction = pct / 100f; volBar.invalidate(); }
         AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-        if (am == null) return;
-        int max = Math.max(1, am.getStreamMaxVolume(volStream));
-        int cur = am.getStreamVolume(volStream);
-        if (volPct != null) volPct.setText(Math.round(cur * 100f / max) + "%");
-        if (volBar != null) { volBar.fraction = cur / (float) max; volBar.invalidate(); }
+        if (vibBtn != null && am != null) {
+            boolean vib = am.getRingerMode() == AudioManager.RINGER_MODE_VIBRATE;
+            boolean silent = am.getRingerMode() == AudioManager.RINGER_MODE_SILENT;
+            vibBtn.setText(silent ? "≋  VIBRATION · SILENT" : vib ? "≋  VIBRATION  ON  ●" : "≋  VIBRATION  OFF");
+            vibBtn.setTextColor(vib ? accent() : Color.WHITE);
+        }
+        for (int i = 0; i < VOL_STREAMS.length; i++) {
+            int p = targetPct(VOL_STREAMS[i]);
+            if (rowTracks[i] != null) { rowTracks[i].fraction = p / 100f; rowTracks[i].invalidate(); }
+            if (rowPcts[i] != null) rowPcts[i].setText(p + "%");
+        }
     }
     void scheduleHideVolume() {
         volumeShownAt = System.currentTimeMillis();
         handler.removeCallbacks(hideVolumeLater);
-        handler.postDelayed(hideVolumeLater, 2200);
+        handler.postDelayed(hideVolumeLater, volExpanded ? 5000 : 3200);
     }
     void hideVolume() {
         handler.removeCallbacks(hideVolumeLater);
-        removeView(volumeView); volumeView = null; volBar = null; volPct = null; volumeShownAt = 0;
+        removeView(volumeView); volumeView = null; volBar = null; volPct = null; vibBtn = null;
+        rowTracks = new DotTrack[5]; rowPcts = new TextView[5]; volumeShownAt = 0;
     }
 
+    // Curved arc of dots (Nothing dot-dot), drag along curve = precise %
     class VolumeBar extends View {
         float fraction = 0f;
         Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
         VolumeBar(Context c) { super(c); }
+        float[] pointAt(float t) { // t 0 bottom -> 1 top, arc bulging right
+            float w = getWidth(), h = getHeight(), pad = dp(12);
+            float x0 = w * 0.30f, y0 = h - pad, x1 = w * 1.05f, y1 = h / 2f, x2 = w * 0.30f, y2 = pad;
+            float u = 1 - t;
+            return new float[]{u*u*x0 + 2*u*t*x1 + t*t*x2, u*u*y0 + 2*u*t*y1 + t*t*y2};
+        }
         @Override protected void onDraw(Canvas canvas) {
-            float w = getWidth(), h = getHeight();
-            float trackW = dp(10), x = (w - trackW) / 2f; // wide flat track
-            p.setColor(Color.rgb(48, 48, 48));
-            canvas.drawRoundRect(x, 0, x + trackW, h, trackW / 2, trackW / 2, p);
-            float fillH = h * Math.max(0f, Math.min(1f, fraction));
-            p.setColor(Color.WHITE);
-            canvas.drawRoundRect(x, h - fillH, x + trackW, h, trackW / 2, trackW / 2, p);
-            p.setColor(accent());
-            canvas.drawCircle(w / 2f, h - fillH, dp(6), p);
+            int dots = 41;
+            for (int i = 0; i < dots; i++) {
+                float t = i / (float) (dots - 1);
+                float[] pt = pointAt(t);
+                boolean lit = t <= fraction + 0.001f;
+                boolean head = Math.abs(t - fraction) < 1f / (dots - 1);
+                p.setColor(head ? accent() : lit ? Color.WHITE : Color.rgb(52, 52, 52));
+                canvas.drawCircle(pt[0], pt[1], head ? dp(6) : lit ? dp(3.4f) : dp(2.2f), p);
+            }
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
             if (e.getAction() == MotionEvent.ACTION_DOWN || e.getAction() == MotionEvent.ACTION_MOVE) {
-                float frac = 1f - Math.max(0f, Math.min(1f, e.getY() / Math.max(1, getHeight())));
-                AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-                if (am != null) {
-                    int max = am.getStreamMaxVolume(volStream);
-                    am.setStreamVolume(volStream, Math.round(frac * max), 0);
-                }
+                float pad = dp(12);
+                float t = 1f - Math.max(0f, Math.min(1f, (e.getY() - pad) / Math.max(1, getHeight() - 2 * pad)));
+                setPercent(volStream, Math.round(t * 100));
+                updateVolumePanel(); scheduleHideVolume();
+                return true;
+            }
+            return super.onTouchEvent(e);
+        }
+    }
+    // Horizontal dot-dot track for each stream row
+    class DotTrack extends View {
+        float fraction = 0f; final int stream;
+        Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+        DotTrack(Context c, int stream) { super(c); this.stream = stream; }
+        @Override protected void onDraw(Canvas canvas) {
+            int dots = 21; float w = getWidth(), h = getHeight();
+            for (int i = 0; i < dots; i++) {
+                float t = i / (float) (dots - 1);
+                boolean lit = t <= fraction + 0.001f;
+                p.setColor(lit ? (stream == volStream ? accent() : Color.WHITE) : Color.rgb(52, 52, 52));
+                canvas.drawCircle(dp(4) + t * (w - dp(8)), h / 2f, lit ? dp(3) : dp(2), p);
+            }
+        }
+        @Override public boolean onTouchEvent(MotionEvent e) {
+            if (e.getAction() == MotionEvent.ACTION_DOWN || e.getAction() == MotionEvent.ACTION_MOVE) {
+                float t = Math.max(0f, Math.min(1f, e.getX() / Math.max(1, getWidth())));
+                setPercent(stream, Math.round(t * 100));
                 updateVolumePanel(); scheduleHideVolume();
                 return true;
             }
