@@ -80,10 +80,11 @@ public class OverlayService extends Service {
                 else if (edgeHandle == null && shutterView == null) refreshEdgeHandle();
                 if (!pref("overlayLock", true)) hideLock();
                 if (!pref("overlayIsland", true)) hideIsland();
+                else if (islandActivities().isEmpty()) { if (!islandExpanded) hideIsland(); }
                 else if (islandView == null) showIsland();
                 else if (!islandExpanded) updateIslandText();
             } catch (Exception ignored) {}
-            handler.postDelayed(this, 4000);
+            handler.postDelayed(this, 2000);
         }
     };
 
@@ -145,7 +146,7 @@ public class OverlayService extends Service {
         if (!pref("overlayLock", true)) hideLock();
         if (!pref("overlayShutter", true)) { removeView(edgeHandle); edgeHandle = null; hideShutter(); }
         else refreshEdgeHandle();
-        if (!pref("overlayIsland", true)) hideIsland(); else showIsland();
+        if (!pref("overlayIsland", true) || islandActivities().isEmpty()) hideIsland(); else showIsland();
     }
 
     @Override public IBinder onBind(Intent i) { return null; }
@@ -156,11 +157,11 @@ public class OverlayService extends Service {
         prefs = getSharedPreferences("mono", MODE_PRIVATE);
         wm = (WindowManager) getSystemService(WINDOW_SERVICE);
         startForegroundNotification();
-        registerReceivers();
-        refreshEdgeHandle();
-        if (pref("overlayEnabled", false) && pref("overlayIsland", true)) showIsland();
+        try { registerReceivers(); } catch (Exception ignored) {}
+        try { refreshEdgeHandle(); } catch (Exception ignored) {}
+        if (pref("overlayEnabled", false) && pref("overlayIsland", true) && !islandActivities().isEmpty()) showIsland();
         handler.removeCallbacks(watchdog);
-        handler.postDelayed(watchdog, 4000);
+        handler.postDelayed(watchdog, 2000);
     }
 
     void startForegroundNotification() {
@@ -177,10 +178,14 @@ public class OverlayService extends Service {
                     .setContentText("Shutter · Volume · Lock screen overlay ON")
                     .setSmallIcon(android.R.drawable.ic_dialog_info)
                     .setOngoing(true).build();
-            if (Build.VERSION.SDK_INT >= 34) {
-                startForeground(42, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
-            } else {
-                startForeground(42, n);
+            try {
+                if (Build.VERSION.SDK_INT >= 34) {
+                    startForeground(42, n, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE);
+                } else {
+                    startForeground(42, n);
+                }
+            } catch (Exception e) {
+                try { startForeground(42, n); } catch (Exception ignored) {}
             }
         } catch (Exception ignored) {}
     }
@@ -245,7 +250,7 @@ public class OverlayService extends Service {
         removeView(edgeHandle); edgeHandle = null;
         if (!pref("overlayEnabled", false) || !pref("overlayShutter", true)) return;
         if (!Settings.canDrawOverlays(this)) return;
-        TextView handle = tv(themed(), "●", 7, Color.argb(120,255,45,32), true);
+        TextView handle = tv(themed(), "━ ● ━", 9, Color.argb(200,255,45,32), true);
         handle.setGravity(Gravity.CENTER);
         handle.setBackgroundColor(Color.TRANSPARENT);
         final float[] startY = {-1};
@@ -253,7 +258,7 @@ public class OverlayService extends Service {
         handle.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_DOWN) { startY[0] = e.getRawY(); fired[0] = false; return true; }
             if (e.getAction() == MotionEvent.ACTION_MOVE && !fired[0] && startY[0] >= 0
-                    && e.getRawY() - startY[0] > dp(10)) {
+                    && e.getRawY() - startY[0] > dp(6)) {
                 fired[0] = true; showShutter(); return true;
             }
             if (e.getAction() == MotionEvent.ACTION_UP && !fired[0]) {
@@ -275,7 +280,7 @@ public class OverlayService extends Service {
             if (resId > 0) statusBarH = getResources().getDimensionPixelSize(resId);
         } catch (Exception ignored) {}
         WindowManager.LayoutParams lp = overlayParams(
-                WindowManager.LayoutParams.MATCH_PARENT, dp(30), Gravity.TOP | Gravity.START);
+                WindowManager.LayoutParams.MATCH_PARENT, dp(46), Gravity.TOP | Gravity.START);
         lp.x = 0; lp.y = statusBarH;
         try { wm.addView(handle, lp); edgeHandle = handle; } catch (Exception ignored) {}
     }
@@ -346,11 +351,7 @@ public class OverlayService extends Service {
         g.addView(tile(c, "Location", locationOn(), v -> openSettings(Settings.ACTION_LOCATION_SOURCE_SETTINGS)));
         g.addView(tile(c, "Do Not Disturb", dndOn(), v -> openSettings(Settings.ACTION_NOTIFICATION_POLICY_ACCESS_SETTINGS)));
         g.addView(tile(c, "Lock Screen", false, v -> openSettings(Settings.ACTION_SECURITY_SETTINGS)));
-        g.addView(tile(c, "Clear All", false, v -> {
-            hideShutter();
-            if (ClearService.instance != null) ClearService.instance.clearAll();
-            else Toast.makeText(this, "Accessibility-তে Mono ON করুন", Toast.LENGTH_LONG).show();
-        }));
+        g.addView(tile(c, "Hotspot", hotspotOn(), v -> openSettings("android.settings.TETHER_SETTINGS")));
         body.addView(g);
 
         final TextView brightTitle = sliderTitle(c, "BRIGHTNESS");
@@ -473,7 +474,7 @@ public class OverlayService extends Service {
     void toggleTorch() {
         try {
             CameraManager cm = (CameraManager) getSystemService(CAMERA_SERVICE);
-            String id = cm.getCameraIdList()[0];
+            String[] ids = cm.getCameraIdList(); if (ids == null || ids.length == 0) return; String id = ids[0];
             torchOn = !torchOn;
             cm.setTorchMode(id, torchOn);
         } catch (Exception ignored) {}
@@ -540,40 +541,40 @@ public class OverlayService extends Service {
         Context c = themed();
         LinearLayout card = new LinearLayout(c);
         card.setOrientation(LinearLayout.VERTICAL); card.setGravity(Gravity.CENTER_HORIZONTAL);
-        card.setPadding(dp(10), dp(16), dp(10), dp(16));
-        card.setBackground(box(Color.rgb(12, 12, 12), Color.rgb(52, 52, 52), 34));
+        card.setPadding(dp(6), dp(9), dp(6), dp(9));
+        card.setBackground(box(Color.rgb(8, 8, 8), Color.rgb(64, 64, 64), 26));
 
-        TextView closeVol = tv(c, "✕", 15, Color.rgb(170, 170, 170), true);
-        closeVol.setGravity(Gravity.CENTER); closeVol.setPadding(dp(16), dp(2), dp(16), dp(2));
+        TextView closeVol = tv(c, "✕", 11, Color.rgb(170, 170, 170), true);
+        closeVol.setGravity(Gravity.CENTER); closeVol.setPadding(dp(10), dp(1), dp(10), dp(1));
         closeVol.setOnClickListener(v -> hideVolume()); // manual escape if it ever sticks
         card.addView(closeVol);
-        TextView plus = tv(c, "+", 24, Color.WHITE, true);
-        plus.setGravity(Gravity.CENTER); plus.setPadding(dp(16), dp(4), dp(16), dp(4));
+        TextView plus = tv(c, "+", 17, Color.WHITE, true);
+        plus.setGravity(Gravity.CENTER); plus.setPadding(dp(10), dp(2), dp(10), dp(2));
         plus.setOnClickListener(v -> adjustVolume(1));
         card.addView(plus);
 
         volBar = new VolumeBar(c);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(34), dp(190));
-        blp.topMargin = dp(8); blp.bottomMargin = dp(8);
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(24), dp(118));
+        blp.topMargin = dp(5); blp.bottomMargin = dp(5);
         volBar.setLayoutParams(blp);
         card.addView(volBar);
 
-        volPct = tv(c, "0%", 13, Color.WHITE, true);
+        volPct = tv(c, "0%", 11, Color.WHITE, true);
         volPct.setGravity(Gravity.CENTER);
         card.addView(volPct);
         TextView streamName = tv(c, stream == AudioManager.STREAM_MUSIC ? "MEDIA" : "RING", 9, Color.rgb(150, 150, 150), true);
         streamName.setGravity(Gravity.CENTER); streamName.setLetterSpacing(0.2f);
         card.addView(streamName);
 
-        TextView minus = tv(c, "−", 24, Color.WHITE, true);
-        minus.setGravity(Gravity.CENTER); minus.setPadding(dp(16), dp(4), dp(16), dp(4));
+        TextView minus = tv(c, "−", 17, Color.WHITE, true);
+        minus.setGravity(Gravity.CENTER); minus.setPadding(dp(10), dp(2), dp(10), dp(2));
         minus.setOnClickListener(v -> adjustVolume(-1));
         card.addView(minus);
 
         WindowManager.LayoutParams lp = overlayParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 Gravity.END | Gravity.CENTER_VERTICAL);
-        lp.x = dp(14);
+        lp.x = dp(8);
         try { wm.addView(card, lp); volumeView = card; } catch (Exception ignored) { return; }
         updateVolumePanel();
         scheduleHideVolume();
@@ -602,14 +603,14 @@ public class OverlayService extends Service {
         VolumeBar(Context c) { super(c); }
         @Override protected void onDraw(Canvas canvas) {
             float w = getWidth(), h = getHeight();
-            float trackW = dp(10), x = (w - trackW) / 2f;
+            float trackW = dp(7), x = (w - trackW) / 2f;
             p.setColor(Color.rgb(48, 48, 48));
             canvas.drawRoundRect(x, 0, x + trackW, h, trackW / 2, trackW / 2, p);
             float fillH = h * Math.max(0f, Math.min(1f, fraction));
             p.setColor(Color.WHITE);
             canvas.drawRoundRect(x, h - fillH, x + trackW, h, trackW / 2, trackW / 2, p);
             p.setColor(accent());
-            canvas.drawCircle(w / 2f, h - fillH, dp(9), p);
+            canvas.drawCircle(w / 2f, h - fillH, dp(6), p);
         }
         @Override public boolean onTouchEvent(MotionEvent e) {
             if (e.getAction() == MotionEvent.ACTION_DOWN || e.getAction() == MotionEvent.ACTION_MOVE) {
@@ -715,13 +716,85 @@ public class OverlayService extends Service {
         removeView(lockView); lockView = null; lockClock = null; lockAmpm = null; lockDate = null; lockBattery = null;
     }
 
-    // ---------- Dynamic Island pill ----------
-    public void refreshIsland() { if (islandView != null) { hideIsland(); showIsland(); } }
+    // ---------- Dynamic Island pill (v12: top edge, activity only, no date) ----------
+    long lastIslandRefresh = 0;
+    public void refreshIsland() {
+        if (Looper.myLooper() != Looper.getMainLooper()) { handler.post(this::refreshIsland); return; }
+        long now = System.currentTimeMillis();
+        if (now - lastIslandRefresh < 250 && islandView != null) return;
+        lastIslandRefresh = now;
+        try {
+            boolean wasExpanded = islandExpanded;
+            hideIsland();
+            islandExpanded = wasExpanded;
+            if (!islandActivities().isEmpty() || wasExpanded) showIsland();
+        } catch (Exception ignored) { hideIsland(); }
+    }
     void hideIsland() { removeView(islandView); islandView = null; islandExpanded = false; islandMain = null; islandSub = null; }
-    String islandTime() { return new SimpleDateFormat("h:mm a", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH); }
+
+    boolean hotspotOn() {
+        try {
+            android.net.wifi.WifiManager w = (android.net.wifi.WifiManager) getApplicationContext().getSystemService(WIFI_SERVICE);
+            if (w == null) return false;
+            java.lang.reflect.Method mm = w.getClass().getDeclaredMethod("isWifiApEnabled");
+            mm.setAccessible(true);
+            Object r = mm.invoke(w);
+            return r instanceof Boolean && (Boolean) r;
+        } catch (Exception e) { return false; }
+    }
+    boolean chargingOn() {
+        try {
+            Intent i = registerReceiver(null, new IntentFilter(Intent.ACTION_BATTERY_CHANGED));
+            if (i == null) return false;
+            int st = i.getIntExtra(BatteryManager.EXTRA_STATUS, -1);
+            return st == BatteryManager.BATTERY_STATUS_CHARGING || st == BatteryManager.BATTERY_STATUS_FULL;
+        } catch (Exception e) { return false; }
+    }
+    boolean mobileDataOn() {
+        try { return Settings.Global.getInt(getContentResolver(), "mobile_data", 0) == 1; }
+        catch (Exception e) { return false; }
+    }
+    // Only important live activities. Empty list = island stays hidden/closed.
+    java.util.List<String> islandActivities() {
+        java.util.List<String> a = new java.util.ArrayList<>();
+        try {
+            AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+            if (am != null && (am.getMode() == AudioManager.MODE_IN_CALL
+                    || am.getMode() == AudioManager.MODE_IN_COMMUNICATION)) a.add("CALL");
+            if (hotspotOn()) a.add("HOTSPOT");
+            if (torchOn) a.add("TORCH");
+            if (chargingOn()) a.add("CHARGING " + batteryText());
+            if (am != null && am.isMusicActive()) a.add("MUSIC");
+            String nt = prefs.getString("islandNotifTitle", "");
+            long nat = prefs.getLong("islandNotifAt", 0);
+            if (nt != null && !nt.isEmpty() && System.currentTimeMillis() - nat < 5 * 60 * 1000) a.add("NOTIFICATION");
+            if (airplaneOn()) a.add("AIRPLANE");
+            if (dndOn()) a.add("DND");
+            if (wifiOn()) a.add("WI-FI");
+            if (mobileDataOn()) a.add("DATA");
+            if (bluetoothOn()) a.add("BLUETOOTH");
+        } catch (Exception ignored) {}
+        return a;
+    }
+    String islandSummary() {
+        java.util.List<String> a = islandActivities();
+        if (a.isEmpty()) return "";
+        StringBuilder sb = new StringBuilder("● ");
+        for (int i = 0; i < Math.min(3, a.size()); i++) {
+            if (i > 0) sb.append("  ·  ");
+            sb.append(a.get(i));
+        }
+        if (a.size() > 3) sb.append("  +").append(a.size() - 3);
+        return sb.toString();
+    }
     void updateIslandText() {
-        if (islandMain != null && !islandExpanded)
-            islandMain.setText("●  " + islandTime() + "   " + batteryText());
+        try {
+            if (islandMain != null && !islandExpanded) {
+                String s = islandSummary();
+                if (s.isEmpty()) { hideIsland(); return; }
+                islandMain.setText(s);
+            }
+        } catch (Exception ignored) {}
     }
     void mediaKey(int code) {
         try {
@@ -733,91 +806,96 @@ public class OverlayService extends Service {
         } catch (Exception ignored) {}
     }
     public void showIsland() {
+        try {
         if (islandView != null || !Settings.canDrawOverlays(this)) return;
         if (!pref("overlayEnabled", false) || !pref("overlayIsland", true)) return;
+        if (islandActivities().isEmpty() && !islandExpanded) return; // closed when nothing important
         Context c = themed();
+        int size = Math.max(0, Math.min(2, prefs.getInt("islandSize", 1)));
+        float textSize = size == 0 ? 11f : size == 2 ? 15f : 13f;
+        int padX = size == 0 ? 13 : size == 2 ? 24 : 18;
+        int padY = size == 0 ? 6 : size == 2 ? 12 : 8;
         LinearLayout pill = new LinearLayout(c);
         pill.setOrientation(LinearLayout.VERTICAL);
         pill.setGravity(Gravity.CENTER_HORIZONTAL);
-        pill.setBackground(box(Color.BLACK, Color.rgb(52,52,52), 30));
+        pill.setBackground(box(Color.BLACK, Color.rgb(70,70,70), 30));
         if (!islandExpanded) {
-            pill.setPadding(dp(18), dp(9), dp(18), dp(9));
-            islandMain = tv(c, "", 13, Color.WHITE, true);
-            islandMain.setGravity(Gravity.CENTER); islandMain.setLetterSpacing(0.08f);
+            pill.setPadding(dp(padX), dp(padY), dp(padX), dp(padY));
+            islandMain = tv(c, islandSummary(), textSize, Color.WHITE, true);
+            islandMain.setGravity(Gravity.CENTER); islandMain.setLetterSpacing(0.1f);
+            islandMain.setSingleLine(true);
+            islandMain.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            islandMain.setMaxWidth(dp(320));
             pill.addView(islandMain);
-            updateIslandText();
-            String nt = prefs.getString("islandNotifTitle", "");
-            long nat = prefs.getLong("islandNotifAt", 0);
-            if (nt != null && !nt.isEmpty() && System.currentTimeMillis() - nat < 10 * 60 * 1000) {
-                islandSub = tv(c, nt, 11, Color.rgb(190,190,190), false);
-                islandSub.setGravity(Gravity.CENTER); islandSub.setSingleLine(true);
-                islandSub.setEllipsize(android.text.TextUtils.TruncateAt.END);
-                pill.addView(islandSub);
-            }
         } else {
-            pill.setPadding(dp(20), dp(16), dp(20), dp(16));
-            TextView t = tv(c, islandTime() + "  ●", 26, Color.WHITE, true);
-            t.setGravity(Gravity.CENTER); pill.addView(t);
-            TextView d = tv(c, new SimpleDateFormat("EEE dd MMM", Locale.ENGLISH).format(new Date()).toUpperCase(Locale.ENGLISH)
-                    + "   ·   Battery " + batteryText(), 12, Color.rgb(180,180,180), true);
-            d.setGravity(Gravity.CENTER); pill.addView(d);
-            // Music controls (media keys work with the playing app)
-            LinearLayout music = new LinearLayout(c); music.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            mp.topMargin = dp(12); music.setLayoutParams(mp);
-            String[][] btns = {{"⏮", String.valueOf(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)},
-                               {"▶⏸", String.valueOf(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)},
-                               {"⏭", String.valueOf(android.view.KeyEvent.KEYCODE_MEDIA_NEXT)}};
-            for (String[] b : btns) {
-                TextView bt = tv(c, b[0], 20, Color.WHITE, true);
-                bt.setGravity(Gravity.CENTER); bt.setPadding(dp(20), dp(10), dp(20), dp(10));
-                bt.setBackground(box(Color.rgb(24,24,24), Color.rgb(52,52,52), 20));
-                final int code = Integer.parseInt(b[1]);
-                bt.setOnClickListener(v -> mediaKey(code));
-                LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                bp.setMargins(dp(5), 0, dp(5), 0); bt.setLayoutParams(bp);
-                music.addView(bt);
+            pill.setPadding(dp(20), dp(14), dp(20), dp(14));
+            TextView t = tv(c, islandSummary().isEmpty() ? "● MONO" : islandSummary(), 17, Color.WHITE, true);
+            t.setGravity(Gravity.CENTER); t.setLetterSpacing(0.12f); pill.addView(t);
+            java.util.List<String> acts = islandActivities();
+            if (!acts.isEmpty()) {
+                StringBuilder sb = new StringBuilder();
+                for (String x : acts) { if (sb.length() > 0) sb.append("  ·  "); sb.append(x); }
+                TextView d = tv(c, sb.toString(), 11, Color.rgb(180,180,180), true);
+                d.setGravity(Gravity.CENTER); d.setLetterSpacing(0.1f);
+                LinearLayout.LayoutParams dl = new LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.WRAP_CONTENT);
+                dl.topMargin = dp(6); d.setLayoutParams(dl); pill.addView(d);
             }
-            pill.addView(music);
             AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
-            TextView ms = tv(c, am != null && am.isMusicActive() ? "♪ Music playing" : "♪ No music playing", 11, Color.rgb(160,160,160), false);
-            ms.setGravity(Gravity.CENTER); pill.addView(ms);
+            if (am != null && am.isMusicActive()) {
+                LinearLayout music = new LinearLayout(c); music.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams mp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                mp.topMargin = dp(10); music.setLayoutParams(mp);
+                String[][] btns = {{"⏮", String.valueOf(android.view.KeyEvent.KEYCODE_MEDIA_PREVIOUS)},
+                                   {"▶⏸", String.valueOf(android.view.KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE)},
+                                   {"⏭", String.valueOf(android.view.KeyEvent.KEYCODE_MEDIA_NEXT)}};
+                for (String[] b : btns) {
+                    TextView bt = tv(c, b[0], 18, Color.WHITE, true);
+                    bt.setGravity(Gravity.CENTER); bt.setPadding(dp(18), dp(8), dp(18), dp(8));
+                    bt.setBackground(box(Color.rgb(24,24,24), Color.rgb(52,52,52), 20));
+                    final int code = Integer.parseInt(b[1]);
+                    bt.setOnClickListener(v -> mediaKey(code));
+                    LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
+                    bp.setMargins(dp(5), 0, dp(5), 0); bt.setLayoutParams(bp);
+                    music.addView(bt);
+                }
+                pill.addView(music);
+            }
             String nt = prefs.getString("islandNotifTitle", "");
             String nx = prefs.getString("islandNotifText", "");
-            TextView notif = tv(c, (nt == null || nt.isEmpty())
-                    ? "Notification: none yet — Customize → Island notifications ON korun"
-                    : "🔔 " + nt + (nx == null || nx.isEmpty() ? "" : " — " + nx), 12, Color.WHITE, false);
-            notif.setGravity(Gravity.CENTER);
-            LinearLayout.LayoutParams np2 = new LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.WRAP_CONTENT);
-            np2.topMargin = dp(12); notif.setLayoutParams(np2);
-            pill.addView(notif);
+            long nat = prefs.getLong("islandNotifAt", 0);
+            if (nt != null && !nt.isEmpty() && System.currentTimeMillis() - nat < 5 * 60 * 1000) {
+                TextView notif = tv(c, "🔔 " + nt + (nx == null || nx.isEmpty() ? "" : " — " + nx), 12, Color.WHITE, false);
+                notif.setGravity(Gravity.CENTER);
+                LinearLayout.LayoutParams np2 = new LinearLayout.LayoutParams(dp(300), ViewGroup.LayoutParams.WRAP_CONTENT);
+                np2.topMargin = dp(10); notif.setLayoutParams(np2);
+                pill.addView(notif);
+            }
             TextView close = tv(c, "✕ close", 12, Color.rgb(170,170,170), true);
-            close.setGravity(Gravity.CENTER); close.setPadding(dp(16), dp(10), dp(16), dp(4));
+            close.setGravity(Gravity.CENTER); close.setPadding(dp(16), dp(8), dp(16), dp(2));
             close.setOnClickListener(v -> { islandExpanded = false; refreshIsland(); });
             pill.addView(close);
-            handler.postDelayed(() -> { if (islandExpanded) { islandExpanded = false; refreshIsland(); } }, 9000);
+            handler.postDelayed(() -> { if (islandExpanded) { islandExpanded = false; refreshIsland(); } }, 7000);
         }
         final float[] sy = {-1};
         pill.setOnTouchListener((v, e) -> {
             if (e.getAction() == MotionEvent.ACTION_DOWN) { sy[0] = e.getRawY(); return true; }
-            if (e.getAction() == MotionEvent.ACTION_MOVE && sy[0] >= 0 && e.getRawY() - sy[0] > dp(36)) {
+            if (e.getAction() == MotionEvent.ACTION_MOVE && sy[0] >= 0 && e.getRawY() - sy[0] > dp(24)) {
                 sy[0] = -1; showShutter(); return true; // swipe down on island = shutter
             }
             if (e.getAction() == MotionEvent.ACTION_UP && sy[0] >= 0) {
-                islandExpanded = !islandExpanded; refreshIsland(); return true; // tap = expand/collapse
+                islandExpanded = !islandExpanded; refreshIsland(); return true;
             }
+            if (e.getAction() == MotionEvent.ACTION_CANCEL) sy[0] = -1;
             return true;
         });
-        int statusBarH = dp(24);
-        try {
-            int resId = getResources().getIdentifier("status_bar_height", "dimen", "android");
-            if (resId > 0) statusBarH = getResources().getDimensionPixelSize(resId);
-        } catch (Exception ignored) {}
         WindowManager.LayoutParams lp = overlayParams(
                 WindowManager.LayoutParams.WRAP_CONTENT, WindowManager.LayoutParams.WRAP_CONTENT,
                 Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        lp.y = statusBarH + dp(6);
-        try { wm.addView(pill, lp); islandView = pill; } catch (Exception ignored) {}
+        // v12: very top of display by default (y=2dp), user-adjustable in Customize
+        lp.y = dp(Math.max(0, Math.min(90, prefs.getInt("islandY", 2))));
+        lp.x = dp(Math.max(-120, Math.min(120, prefs.getInt("islandX", 0))));
+        try { wm.addView(pill, lp); islandView = pill; } catch (Exception ignored) { islandView = null; }
+        } catch (Exception ignored) { islandView = null; }
     }
 
     class DotClockView extends View {
