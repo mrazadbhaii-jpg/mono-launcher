@@ -9,16 +9,11 @@ import android.view.accessibility.AccessibilityEvent;
 
 import java.util.Locale;
 
-/**
- * v13: no Clear All, no Dynamic Island. This service only:
- *  1) volume keys -> small Mono volume panel,
- *  2) Play Store control-center route: accessibility detects the system
- *     Quick Settings shade window, closes it (BACK), opens Mono panel.
- */
+/** v15 accessibility: volume keys -> small Mono volume panel, and
+ * keyguard window -> clock-only Mono lock. No shutter/shade intercept. */
 public class ClearService extends AccessibilityService {
     public static ClearService instance;
     Handler handler = new Handler(Looper.getMainLooper());
-    long shadeAt = 0;
     long lastVolKeyAt = 0;
 
     @Override protected void onServiceConnected() {
@@ -90,37 +85,6 @@ public class ClearService extends AccessibilityService {
     public void hideOverlay() {}
     public void clearAll() {}
 
-    boolean isShadeText(String x) {
-        if (x == null) return false;
-        String t = x.toLowerCase(Locale.ENGLISH);
-        if (t.contains("recents") || t.contains("overview") || t.contains("keyguard")
-                || t.contains("lockscreen") || t.contains("lock_screen")) return false;
-        return t.contains("notificationshade") || t.contains("notification_shade")
-                || t.contains("quicksettings") || t.contains("quick_settings")
-                || t.contains("controlcenter") || t.contains("control_center")
-                || t.contains("notificationpanel") || t.contains("statusbarwindow")
-                || t.contains("shadewindow") || t.contains("qs_panel") || t.contains("qspanel");
-    }
-    boolean shadeWindowOpen() {
-        try {
-            java.util.List<android.view.accessibility.AccessibilityWindowInfo> wins = getWindows();
-            if (wins == null) return false;
-            for (android.view.accessibility.AccessibilityWindowInfo w : wins) {
-                if (w == null) continue;
-                CharSequence title = null;
-                try { title = w.getTitle(); } catch (Exception ignored) {}
-                android.view.accessibility.AccessibilityNodeInfo root = null;
-                try { root = w.getRoot(); } catch (Exception ignored) {}
-                String pkg = root != null && root.getPackageName() != null ? root.getPackageName().toString() : "";
-                String cls = root != null && root.getClassName() != null ? root.getClassName().toString() : "";
-                if (root != null) root.recycle();
-                boolean sysUi = pkg.contains("systemui");
-                if ((sysUi && (isShadeText(cls) || isShadeText(title == null ? "" : title.toString())))
-                        || isShadeText(title == null ? "" : title.toString())) return true;
-            }
-        } catch (Exception ignored) {}
-        return false;
-    }
     @Override public void onAccessibilityEvent(AccessibilityEvent event) {
         if (event == null) return;
         try {
@@ -135,34 +99,6 @@ public class ClearService extends AccessibilityService {
                     else OverlayService.start(this);
                 }
             } catch (Exception ignored) {}
-            if (!pr.getBoolean("overlayEnabled", false)
-                    || !pr.getBoolean("overlayShutter", true)
-                    || !pr.getBoolean("overlayInterceptShade", true)
-                    || !Settings.canDrawOverlays(this)) return;
-            if (OverlayService.instance != null && OverlayService.instance.shutterView != null) return;
-            if (System.currentTimeMillis() - shadeAt < 2500) return;
-            CharSequence pkgCs = event.getPackageName();
-            String pkg = pkgCs == null ? "" : pkgCs.toString();
-            CharSequence clsCs = event.getClassName();
-            String cls = clsCs == null ? "" : clsCs.toString();
-            int type = event.getEventType();
-            boolean eventShade = pkg.contains("systemui") && isShadeText(cls)
-                    && (type == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
-                        || type == AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED
-                        || type == AccessibilityEvent.TYPE_WINDOWS_CHANGED);
-            if (!eventShade && !shadeWindowOpen()) return;
-            shadeAt = System.currentTimeMillis();
-            performGlobalAction(GLOBAL_ACTION_BACK); // close system shade
-            if (OverlayService.instance == null) OverlayService.start(this);
-            for (long delay : new long[]{180, 450, 900}) {
-                handler.postDelayed(() -> {
-                    try {
-                        if (OverlayService.instance != null
-                                && OverlayService.instance.shutterView == null)
-                            OverlayService.instance.showShutter();
-                    } catch (Exception ignored) {}
-                }, delay);
-            }
         } catch (Exception ignored) {}
     }
 }

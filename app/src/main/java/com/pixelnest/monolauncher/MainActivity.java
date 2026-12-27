@@ -154,7 +154,7 @@ public class MainActivity extends Activity {
     void loadPrefs() {
         theme = prefs.getInt("theme", 0);
         accentPref = prefs.getInt("accent", 0);
-        iconMode = prefs.getInt("iconMode", 0);      // 0 gray 1 color 2 tint
+        iconMode = prefs.getInt("iconMode", 0);      // 0 Nothing dot mono 1 original 2 tint
         iconShape = prefs.getInt("iconShape", 0);    // 0 circle 1 squircle 2 square
         cols = prefs.getInt("cols", 4);
         showLabels = prefs.getBoolean("labels", true);
@@ -184,19 +184,30 @@ public class MainActivity extends Activity {
         // master toggle was OFF; turn the three surfaces back ON once.
         if (prefs.getInt("v14migrated",0)!=1) {
             prefs.edit().putBoolean("overlayEnabled",true).putBoolean("overlayVolume",true)
-                .putBoolean("overlayLock",true).putBoolean("overlayShutter",true)
+                .putBoolean("overlayLock",true)
                 .putBoolean("nothingLanguage",true).putInt("v14migrated",1).apply();
         }
+        // v15 revert of bad v14 + shutter removed permanently: no A-Z
+        // sections, pinned/folders back in old places, no Mono PIN/login,
+        // no top control bar/shutter. Once only; user toggles work after.
+        if (prefs.getInt("v15migrated",0)!=1) {
+            prefs.edit().putBoolean("azSections",false).putBoolean("showPinned",true)
+                .putBoolean("autoFolders",true).putBoolean("overlayShutter",false)
+                .putBoolean("overlayInterceptShade",false).remove("lockPinHash")
+                .putInt("v15migrated",1).apply();
+            try { JSONObject o=transforms(); o.remove("section:pinned");
+                  o.remove("section:folders"); o.remove("section:allapps");
+                  prefs.edit().putString("transforms",o.toString()).apply(); } catch(Exception ignored){}
+        }
         nothingLanguage = prefs.getBoolean("nothingLanguage", true);
-        azSections = prefs.getBoolean("azSections", true);
-        azStyle = prefs.getInt("azStyle", 0); //0 A B C letters 1 ranges
+        azSections = false; azFilter = ""; // v15: ABCD sections removed for good
         labelSizePref = prefs.getInt("labelSize", 12);
         volumeSizePref = prefs.getInt("volumeSize", 1); //0 S 1 M 2 L
         batterySaver = prefs.getBoolean("batterySaver", true);
         overlayEnabled = prefs.getBoolean("overlayEnabled", false);
-        // v13: Dynamic Island removed; shutter/control panel kept + detection fixed
-        overlayShutter = true;
-        prefs.edit().putBoolean("overlayIsland", false).putBoolean("overlayShutter", true).putBoolean("overlayInterceptShade", true).apply();
+        // v15: top shutter/control bar permanently removed
+        overlayShutter = false;
+        prefs.edit().putBoolean("overlayIsland", false).putBoolean("overlayShutter", false).putBoolean("overlayInterceptShade", false).apply();
         overlayVolume = prefs.getBoolean("overlayVolume", true);
         overlayLock = prefs.getBoolean("overlayLock", true);
         folderSizePref = prefs.getInt("folderSize", 46);
@@ -621,19 +632,9 @@ public class MainActivity extends Activity {
         // v6: auto folders live inside the same FOLDERS section (no separate AUTO FOLDERS)
         autoBox = folderBox; autoGrid = folderGrid;
 
-        countTv = sectionTitle("ALL APPS A-Z");
+        countTv = sectionTitle("ALL APPS");
         countDot = (DotTextView) ((LinearLayout) countTv).getChildAt(0);
         root.addView(countTv);
-        if (azSections) {
-            HorizontalScrollView azh = new HorizontalScrollView(this); azh.setHorizontalScrollBarEnabled(false);
-            LinearLayout azrow = new LinearLayout(this);
-            azrow.addView(chip("ALL", v -> { azFilter=""; lastRenderKey=""; render(); }));
-            for (char ch='A'; ch<='Z'; ch++) { final String L=String.valueOf(ch);
-                azrow.addView(chip(L, v -> { azFilter=L; lastRenderKey=""; render(); })); }
-            azh.addView(azrow);
-            LinearLayout.LayoutParams azp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
-            azp.bottomMargin=dp(6); azh.setLayoutParams(azp); root.addView(azh);
-        }
         allAppsBox = new LinearLayout(this); allAppsBox.setOrientation(LinearLayout.VERTICAL);
         allAppsBox.setClipChildren(false); allAppsBox.setClipToPadding(false);
         root.addView(allAppsBox);
@@ -643,7 +644,7 @@ public class MainActivity extends Activity {
         applyTransform(pinnedBox, "section:pinned");
         applyTransform(folderBox, "section:folders");
         applyTransform(allAppsBox, "section:allapps");
-        TextView foot = tv("Mono Launcher v14 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
+        TextView foot = tv("Mono Launcher v15 · No Ads · by Ain Uddin Al Azad", 10, dim(), false);
         foot.setGravity(Gravity.CENTER);
         LinearLayout.LayoutParams fp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         fp.topMargin = dp(32); foot.setLayoutParams(fp);
@@ -712,13 +713,31 @@ public class MainActivity extends Activity {
         if (a.icon != null) {
             Drawable d = a.icon.mutate();
             if (iconMode == 0) {
+                // v15 Nothing monochrome DOT icon: sample the original icon
+                // into a dot grid, white dots sized by brightness/alpha.
+                Bitmap tmp = Bitmap.createBitmap(size, size, Bitmap.Config.ARGB_8888);
+                Canvas tc = new Canvas(tmp);
                 ColorMatrix m = new ColorMatrix(); m.setSaturation(0f);
                 d.setColorFilter(new ColorMatrixColorFilter(m));
-            } else if (iconMode == 2) {
-                d.setColorFilter(new PorterDuffColorFilter(accent(), PorterDuff.Mode.SRC_IN));
-            } else d.setColorFilter(null);
-            d.setBounds(0, 0, size, size);
-            d.draw(c);
+                d.setBounds(0, 0, size, size); d.draw(tc);
+                int gridN = 18; float step = size / (float) gridN;
+                Paint dotP = new Paint(Paint.ANTI_ALIAS_FLAG);
+                for (int gy = 0; gy < gridN; gy++) for (int gx = 0; gx < gridN; gx++) {
+                    int px = tmp.getPixel(Math.min(size-1,(int)((gx+0.5f)*step)),
+                                          Math.min(size-1,(int)((gy+0.5f)*step)));
+                    int al = Color.alpha(px); if (al < 40) continue;
+                    float lum = (0.299f*Color.red(px)+0.587f*Color.green(px)+0.114f*Color.blue(px)) / 255f;
+                    float strength = (al/255f) * (0.35f + 0.65f*lum);
+                    dotP.setColor(Color.argb(Math.round(70+185*strength), 255, 255, 255));
+                    c.drawCircle((gx+0.5f)*step, (gy+0.5f)*step, Math.max(1f, step*0.42f*strength), dotP);
+                }
+                tmp.recycle();
+            } else {
+                if (iconMode == 2) d.setColorFilter(new PorterDuffColorFilter(accent(), PorterDuff.Mode.SRC_IN));
+                else d.setColorFilter(null); // original icon, untouched
+                d.setBounds(0, 0, size, size);
+                d.draw(c);
+            }
             if (redTouch && iconMode == 0) {
                 // v9 red touch on black-white icons (hacker vibe), intensity 0-100
                 Paint rp = new Paint();
@@ -739,7 +758,7 @@ public class MainActivity extends Activity {
     View appCell(App a, boolean inGrid, int fixedWidthDp) {
         LinearLayout cell = new LinearLayout(this);
         cell.setOrientation(LinearLayout.VERTICAL); cell.setGravity(Gravity.CENTER_HORIZONTAL);
-        cell.setPadding(dp(4), dp(12), dp(4), dp(12));
+        cell.setPadding(dp(2), dp(6), dp(2), dp(6));
         cell.setBackground(ripple(null)); // v4 anti-lag: no per-cell card drawable
         FrameLayout iconBox = new FrameLayout(this);
         int iconSize = dp(iconSizePref);
@@ -755,7 +774,7 @@ public class MainActivity extends Activity {
             // v10: every app name in Nothing dot-matrix font, centered, fits cell
             DotTextView label = new DotTextView(this, a.label.toUpperCase(Locale.ENGLISH), fg(), dp(labelSizePref), true);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            lp.topMargin = dp(8); label.setLayoutParams(lp);
+            lp.topMargin = dp(5); label.setLayoutParams(lp);
             cell.addView(label);
         }
         cell.setOnClickListener(v -> launch(a));
@@ -765,7 +784,7 @@ public class MainActivity extends Activity {
         if (inGrid) {
             GridLayout.LayoutParams gp = new GridLayout.LayoutParams();
             gp.width = 0; gp.columnSpec = GridLayout.spec(GridLayout.UNDEFINED, 1f);
-            gp.setMargins(dp(4), dp(4), dp(4), dp(4));
+            gp.setMargins(dp(2), dp(2), dp(2), dp(2));
             cell.setLayoutParams(gp);
         } else {
             LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(dp(fixedWidthDp), ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -943,60 +962,27 @@ public class MainActivity extends Activity {
         if (renderKey.equals(lastRenderKey) && allAppsBox.getChildCount() > 0) return;
         lastRenderKey = renderKey;
         allAppsBox.removeAllViews(); pinnedRow.removeAllViews(); folderGrid.removeAllViews();
-        folderBox.setVisibility(query.isEmpty() && azFilter.isEmpty() ? View.VISIBLE : View.GONE);
+        folderBox.setVisibility(query.isEmpty() ? View.VISIBLE : View.GONE);
         Set<String> pins = pinned();
         int pinShown = 0;
         List<App> shownApps = new ArrayList<>();
         for (App a : apps) {
-            if (pins.contains(a.pkg) && query.isEmpty() && azFilter.isEmpty()) { pinnedRow.addView(appCell(a, true, 0)); pinShown++; }
+            if (pins.contains(a.pkg) && query.isEmpty()) { pinnedRow.addView(appCell(a, true, 0)); pinShown++; }
             if (!query.isEmpty() && !a.label.toLowerCase(Locale.ENGLISH).contains(query)) continue;
-            if (!azFilter.isEmpty() && !a.label.toUpperCase(Locale.ENGLISH).startsWith(azFilter)) continue;
             shownApps.add(a);
         }
         pinnedBox.setVisibility(showPinned && pinShown > 0 ? View.VISIBLE : View.GONE);
-        if (!azSections) {
-            GridLayout g = new GridLayout(this); g.setColumnCount(cols);
-            g.setClipChildren(false); g.setClipToPadding(false);
-            for (App a : shownApps) g.addView(appCell(a, true, 0));
-            allAppsBox.addView(g);
-        } else {
-            // v14: A B C D ... sections (or ranges) so apps are found fast
-            java.util.TreeMap<String, List<App>> groups = new java.util.TreeMap<>();
-            for (App a : shownApps) {
-                String first = a.label.trim().isEmpty() ? "#" : a.label.trim().substring(0,1).toUpperCase(Locale.ENGLISH);
-                if (first.charAt(0) < 'A' || first.charAt(0) > 'Z') first = "#";
-                String key;
-                if (azStyle == 1 && !first.equals("#")) {
-                    char c = first.charAt(0);
-                    key = c <= 'D' ? "A-D" : c <= 'H' ? "E-H" : c <= 'L' ? "I-L" : c <= 'P' ? "M-P" : c <= 'T' ? "Q-T" : "U-Z";
-                } else key = first;
-                groups.computeIfAbsent(key, k -> new ArrayList<>()).add(a);
-            }
-            for (Map.Entry<String, List<App>> e : groups.entrySet()) {
-                LinearLayout head = new LinearLayout(this); head.setGravity(Gravity.CENTER_VERTICAL);
-                DotTextView ht = new DotTextView(this, e.getKey(), accent(), dp(20), false);
-                head.addView(ht);
-                TextView cnt = tv(e.getValue().size() + " APPS", 10, dim(), true);
-                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                cp.setMargins(dp(12),0,0,0); cnt.setLayoutParams(cp); head.addView(cnt);
-                View line = new View(this); line.setBackgroundColor(cardStroke());
-                LinearLayout.LayoutParams lp2 = new LinearLayout.LayoutParams(0, dp(1), 1);
-                lp2.setMargins(dp(12),0,0,0); line.setLayoutParams(lp2); head.addView(line);
-                LinearLayout.LayoutParams hp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                hp.topMargin = dp(22); hp.bottomMargin = dp(4); head.setLayoutParams(hp);
-                allAppsBox.addView(head);
-                GridLayout g = new GridLayout(this); g.setColumnCount(cols);
-                g.setClipChildren(false); g.setClipToPadding(false);
-                for (App a : e.getValue()) g.addView(appCell(a, true, 0));
-                allAppsBox.addView(g);
-            }
-            if (shownApps.isEmpty()) {
-                TextView none = tv("NO APP FOUND", 12, dim(), true); none.setGravity(Gravity.CENTER);
-                none.setPadding(0, dp(30), 0, dp(30)); allAppsBox.addView(none);
-            }
+        // v15: all apps in one serial compact grid, no ABCD sections/gaps
+        GridLayout g = new GridLayout(this); g.setColumnCount(cols);
+        g.setClipChildren(false); g.setClipToPadding(false);
+        for (App a : shownApps) g.addView(appCell(a, true, 0));
+        allAppsBox.addView(g);
+        if (shownApps.isEmpty()) {
+            TextView none = tv("NO APP FOUND", 12, dim(), true); none.setGravity(Gravity.CENTER);
+            none.setPadding(0, dp(30), 0, dp(30)); allAppsBox.addView(none);
         }
         renderAutoFolders();
-        if (countDot != null) countDot.setText((theme == 1 ? "// ALL APPS A-Z " : "ALL APPS A-Z ") + shownApps.size());
+        if (countDot != null) countDot.setText((theme == 1 ? "// ALL APPS " : "ALL APPS ") + shownApps.size());
     }
 
     String greeting() {
@@ -1201,7 +1187,7 @@ public class MainActivity extends Activity {
         body.addView(seek);
 
         LinearLayout r4 = optRow(body, "ICON STYLE");
-        String[] iconModes = {"Black & White", "Original color", "Accent tint"};
+        String[] iconModes = {"Nothing dot mono", "Original", "Accent tint"}; // v15 toggle, all apps+folders
         for (int i = 0; i < 3; i++) {
             final int idx = i;
             r4.addView(optChip(iconModes[i], iconMode == i, v -> { iconMode = idx; save("iconMode", idx); iconCache.clear(); refresh.run(); }));
@@ -1269,7 +1255,7 @@ public class MainActivity extends Activity {
             rc.addView(optChip(clockStyles[i], clockStyle == idx, v -> { clockStyle = idx; save("clockStyle", idx); refresh.run(); })); }
         rc.addView(optChip("Seconds " + (clockSeconds ? "ON" : "OFF"), clockSeconds, v -> { clockSeconds = !clockSeconds; saveB("clockSeconds", clockSeconds); refresh.run(); }));
         rc.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
-        TextView note = tv("v13: Dynamic Island ar Clear All permanently removed. Control panel upor theke tanle accessibility system shade detect kore bondho kore Mono Nothing panel khulbe. Lock screen-e premium Nothing dot clock. Volume panel aro choto. Niche OVERLAY section theke ON korun, 2ta permission ekbar din. System PIN/fingerprint bypass hobe na.", 11, dim(), false);
+        TextView note = tv("v15: Top shutter/control bar, Dynamic Island, Clear All ar Mono PIN/login permanently removed. Pinned apps upore, folders tar niche, sob apps serial compact grid-e. Lock screen-e shudhu Nothing dot clock, swipe up = phone-er asol password. Volume bar flat wide Nothing style.", 11, dim(), false);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         np.topMargin = dp(16); note.setLayoutParams(np); body.addView(note);
 
@@ -1299,14 +1285,6 @@ public class MainActivity extends Activity {
             if (overlayEnabled) OverlayService.start(this); else OverlayService.stop(this);
             refresh.run();
         }));
-        ro.addView(optChip("Top shutter " + (overlayShutter ? "ON" : "OFF"), overlayShutter, v -> {
-            overlayShutter = !overlayShutter; saveB("overlayShutter", overlayShutter);
-            refreshOverlayService(); refresh.run();
-        }));
-        boolean interceptShade = prefs.getBoolean("overlayInterceptShade", true);
-        ro.addView(optChip("Detect system shade " + (interceptShade ? "ON" : "OFF"), interceptShade, v -> {
-            prefs.edit().putBoolean("overlayInterceptShade", !interceptShade).apply(); refresh.run();
-        }));
         ro.addView(optChip("Volume panel " + (overlayVolume ? "ON" : "OFF"), overlayVolume, v -> {
             overlayVolume = !overlayVolume; saveB("overlayVolume", overlayVolume);
             refreshOverlayService(); refresh.run(); // OFF removes the panel immediately (v11)
@@ -1319,13 +1297,6 @@ public class MainActivity extends Activity {
         ro.addView(optChip("Lock Nothing text " + (lockNothingText ? "ON" : "OFF"), lockNothingText, v -> {
             prefs.edit().putBoolean("lockNothingText", !lockNothingText).apply(); refresh.run();
         }));
-        boolean hasLockPin = !prefs.getString("lockPinHash", "").isEmpty();
-        ro.addView(optChip(hasLockPin ? "Change lock PIN" : "Set lock PIN", hasLockPin, v -> {
-            if (holder[0] != null) holder[0].dismiss(); setLockPinDialog();
-        }));
-        if (hasLockPin) ro.addView(optChip("Remove lock PIN", false, v -> {
-            prefs.edit().remove("lockPinHash").apply(); refresh.run();
-        }));
         ro.addView(optChip("Remove stuck overlays", false, v -> {
             if (ClearService.instance != null) ClearService.instance.forceRemoveOverlays();
             overlayEnabled = false; saveB("overlayEnabled", false);
@@ -1336,12 +1307,6 @@ public class MainActivity extends Activity {
         LinearLayout ro2 = optRow(body, "OVERLAY SETUP & PREVIEW");
         ro2.addView(optChip("Setup permissions", Settings.canDrawOverlays(this) && ClearService.instance != null,
                 v -> { if (holder[0] != null) holder[0].dismiss(); overlaySetup(); }));
-        ro2.addView(optChip("Preview shutter", false, v -> {
-            if (holder[0] != null) holder[0].dismiss();
-            if (Settings.canDrawOverlays(this)) { saveB("overlayEnabled", true); overlayEnabled = true; OverlayService.start(this);
-                handler.postDelayed(() -> { if (OverlayService.instance != null) OverlayService.instance.showShutter(); }, 400);
-            } else overlaySetup();
-        }));
         ro2.addView(optChip("Preview volume", false, v -> {
             if (holder[0] != null) holder[0].dismiss();
             if (Settings.canDrawOverlays(this)) { saveB("overlayEnabled", true); overlayEnabled = true; OverlayService.start(this);
@@ -1356,11 +1321,8 @@ public class MainActivity extends Activity {
         }));
 
 
-        LinearLayout r14 = optRow(body, "V14 · NOTHING LANGUAGE / A-Z APPS / BATTERY");
+        LinearLayout r14 = optRow(body, "V15 · NOTHING LANGUAGE / BATTERY / VOLUME");
         r14.addView(optChip("Nothing language " + (nothingLanguage?"ON":"OFF"), nothingLanguage, v->{nothingLanguage=!nothingLanguage;saveB("nothingLanguage",nothingLanguage);prefs.edit().putBoolean("lockNothingText",nothingLanguage).apply();refresh.run();}));
-        r14.addView(optChip("A-Z sections " + (azSections?"ON":"OFF"), azSections, v->{azSections=!azSections;saveB("azSections",azSections);refresh.run();}));
-        r14.addView(optChip("Letters A B C", azStyle==0, v->{azStyle=0;save("azStyle",0);refresh.run();}));
-        r14.addView(optChip("Ranges A-D E-H", azStyle==1, v->{azStyle=1;save("azStyle",1);refresh.run();}));
         r14.addView(optChip("Battery saver " + (batterySaver?"ON":"OFF"), batterySaver, v->{batterySaver=!batterySaver;saveB("batterySaver",batterySaver);refresh.run();}));
         int[] labSizes={10,12,14}; String[] labNames={"Label S","Label M","Label L"};
         for(int i=0;i<3;i++){final int sz=labSizes[i]; r14.addView(optChip(labNames[i],labelSizePref==sz,v->{labelSizePref=sz;save("labelSize",sz);refresh.run();}));}
@@ -1386,31 +1348,6 @@ public class MainActivity extends Activity {
                 .setTitle("✦ Customize Mono").setView(sv)
                 .setPositiveButton("Done", null).show();
     }
-    static String pinHash(String pin) {
-        try {
-            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
-            byte[] d = md.digest(("mono-lock:" + pin).getBytes("UTF-8"));
-            StringBuilder sb = new StringBuilder();
-            for (byte b : d) sb.append(String.format("%02x", b));
-            return sb.toString();
-        } catch (Exception e) { return ""; }
-    }
-    void setLockPinDialog() {
-        EditText in = new EditText(this);
-        in.setHint("4-8 digit PIN");
-        in.setInputType(android.text.InputType.TYPE_CLASS_NUMBER | android.text.InputType.TYPE_NUMBER_VARIATION_PASSWORD);
-        in.setTextColor(fg()); in.setHintTextColor(dim());
-        new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("Mono lock PIN").setView(in)
-                .setMessage("Lock screen-e Nothing PIN pad ashbe. PIN thik hole tarpor phone-er asol PIN/fingerprint ashbe — bypass na.")
-                .setPositiveButton("Save", (d, w) -> {
-                    String pin = in.getText().toString().trim();
-                    if (pin.length() < 4 || pin.length() > 8) { Toast.makeText(this, "PIN 4-8 digit hote hobe", Toast.LENGTH_LONG).show(); return; }
-                    prefs.edit().putString("lockPinHash", pinHash(pin)).apply();
-                    Toast.makeText(this, "Lock PIN saved", Toast.LENGTH_SHORT).show();
-                })
-                .setNegativeButton("Cancel", null).show();
-    }
     void refreshOverlayService() {
         // Direct call when the service is alive: an intent via startService
         // from background can be refused and toggles then never applied.
@@ -1426,7 +1363,7 @@ public class MainActivity extends Activity {
         body.setPadding(dp(20), dp(8), dp(20), dp(16));
         sv.addView(body);
         AlertDialog[] holder = new AlertDialog[1];
-        TextView intro = tv("Island nei. Upor theke tanle accessibility system shade detect kore Mono control panel khulbe; lock-e Nothing dot clock. 2ta permission ON kore test korun:", 12, dim(), false);
+        TextView intro = tv("Top shutter/control bar nei. Volume button-e choto Mono volume, lock-e shudhu Nothing dot clock. 2ta permission ON kore test korun:", 12, dim(), false);
         body.addView(intro);
         LinearLayout r1 = optRow(body, "1 · DISPLAY OVER OTHER APPS  " + (overlay ? "ON ✓" : "OFF ✕"));
         r1.addView(optChip(overlay ? "✓ Allowed" : "Allow now", overlay, v -> {
@@ -1449,12 +1386,6 @@ public class MainActivity extends Activity {
             if (overlayEnabled) OverlayService.start(this); else OverlayService.stop(this);
             if (holder[0] != null) holder[0].dismiss(); overlaySetup();
         }));
-        r3.addView(optChip("Test shutter", false, v -> {
-            if (!Settings.canDrawOverlays(this)) { Toast.makeText(this,"Step 1 age",Toast.LENGTH_SHORT).show(); return; }
-            saveB("overlayEnabled", true); overlayEnabled = true; OverlayService.start(this);
-            if (holder[0] != null) holder[0].dismiss();
-            handler.postDelayed(() -> { if (OverlayService.instance != null) OverlayService.instance.showShutter(); }, 450);
-        }));
         r3.addView(optChip("Test lock", false, v -> {
             if (!Settings.canDrawOverlays(this)) { Toast.makeText(this,"Step 1 age",Toast.LENGTH_SHORT).show(); return; }
             saveB("overlayEnabled", true); overlayEnabled = true; OverlayService.start(this);
@@ -1467,7 +1398,7 @@ public class MainActivity extends Activity {
             if (holder[0] != null) holder[0].dismiss();
             handler.postDelayed(() -> { if (OverlayService.instance != null) OverlayService.instance.showVolumePanel(AudioManager.STREAM_MUSIC); }, 450);
         }));
-        TextView note2 = tv("Setup shesh hole: upor theke tan = system shade bondho hoye Mono control panel · volume button = choto Mono volume · screen on/lock = Nothing dot-clock lock (swipe up = asol PIN/fingerprint).", 11, dim(), false);
+        TextView note2 = tv("Setup shesh hole: volume button = choto Mono volume, screen on/lock = shudhu Nothing dot clock (swipe up = asol password). Upor theke tanle phone-er nijer system panel-i ashbe, Mono shutter nei.", 11, dim(), false);
         LinearLayout.LayoutParams n2p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         n2p.topMargin = dp(16); note2.setLayoutParams(n2p); body.addView(note2);
         holder[0] = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
@@ -1744,7 +1675,7 @@ public class MainActivity extends Activity {
         String arg=parts.length>1?parts[1].trim():"";
         switch(op){
             case "help":
-                cmdPrint("/apps  /open <app>  /search <text>\n/folder social|chat|media|games\n/pin <app>  /unpin <app>\n/theme nothing|hacker|glass|paper\n/mode normal  /edit  /customize\n/shutter  /lock  /volume\n/red on|off|0-100  /time  /battery  /clear");
+                cmdPrint("/apps  /open <app>  /search <text>\n/folder social|chat|media|games\n/pin <app>  /unpin <app>\n/theme nothing|hacker|glass|paper\n/mode normal  /edit  /customize\n/lock  /volume\n/red on|off|0-100  /time  /battery  /clear");
                 break;
             case "apps": {
                 StringBuilder sb=new StringBuilder();
@@ -1787,11 +1718,10 @@ public class MainActivity extends Activity {
                 break; }
             case "time": cmdPrint(new SimpleDateFormat("h:mm a · EEE dd MMM yyyy",Locale.ENGLISH).format(new Date())); break;
             case "battery": cmdPrint("Battery "+batteryText()); break;
-            case "shutter": case "lock": case "volume": {
+            case "lock": case "volume": {
                 if(!Settings.canDrawOverlays(this)){cmdPrint("overlay permission OFF — /customize → Overlay setup checklist");break;}
                 saveB("overlayEnabled",true);overlayEnabled=true;OverlayService.start(this);
                 handler.postDelayed(()->{ if(OverlayService.instance!=null){
-                    if(op.equals("shutter"))OverlayService.instance.showShutter();
                     else if(op.equals("lock"))OverlayService.instance.showLock();
                     else OverlayService.instance.showVolumePanel(AudioManager.STREAM_MUSIC);
                 }},450);
