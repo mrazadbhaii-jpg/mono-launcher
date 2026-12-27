@@ -69,21 +69,6 @@ public class OverlayService extends Service {
     // method-reference runnable each time and the volume-change broadcast
     // could re-show the panel after it hid -> panel looked stuck).
     final Runnable hideVolumeLater = this::hideVolume;
-    final Runnable watchdog = new Runnable() {
-        public void run() {
-            try {
-                if (!pref("overlayEnabled", false)) { hideAllViews(); stopSelf(); return; }
-                if (!pref("overlayVolume", true)) hideVolume();
-                else if (volumeView != null && System.currentTimeMillis() - volumeShownAt > 4000) hideVolume();
-                if (!pref("overlayShutter", true)) { removeView(edgeHandle); edgeHandle = null; hideShutter(); }
-                else if (edgeHandle == null && shutterView == null) refreshEdgeHandle();
-                if (!pref("overlayLock", true)) hideLock();
-                maybeShowLock();
-            } catch (Exception ignored) {}
-            handler.postDelayed(this, 700);
-        }
-    };
-
     int dp(int v) { return Math.round(v * getResources().getDisplayMetrics().density); }
     boolean pref(String k, boolean def) { return prefs.getBoolean(k, def); }
     int accent() {
@@ -156,8 +141,7 @@ public class OverlayService extends Service {
         try { registerReceivers(); } catch (Exception ignored) {}
         try { refreshEdgeHandle(); } catch (Exception ignored) {}
         maybeShowLock();
-        handler.removeCallbacks(watchdog);
-        handler.postDelayed(watchdog, 700);
+        // v14 battery: no 700ms watchdog polling; event-driven only
     }
 
     void startForegroundNotification() {
@@ -190,9 +174,11 @@ public class OverlayService extends Service {
         screenReceiver = new BroadcastReceiver() {
             @Override public void onReceive(Context c, Intent i) {
                 String a = i.getAction();
-                if (Intent.ACTION_SCREEN_ON.equals(a) || Intent.ACTION_SCREEN_OFF.equals(a)) {
+                if (Intent.ACTION_SCREEN_ON.equals(a)) {
                     maybeShowLock();
-                    for (long d : new long[]{120, 350, 700, 1200, 2000}) handler.postDelayed(() -> maybeShowLock(), d);
+                    handler.postDelayed(() -> maybeShowLock(), 250);
+                } else if (Intent.ACTION_SCREEN_OFF.equals(a)) {
+                    hideLock(); hidePin(); hideVolume(); hideShutter();
                 } else if (Intent.ACTION_USER_PRESENT.equals(a)) {
                     hideLock();
                 }
@@ -217,14 +203,15 @@ public class OverlayService extends Service {
             hideAllViews(); stopSelf(); return START_NOT_STICKY;
         }
         if ("SHOW_SHUTTER".equals(action)) showShutter();
+        else if ("ADJUST_VOLUME".equals(action)) adjustVolume(intent.getIntExtra("dir", 1));
         else if ("SHOW_VOLUME".equals(action)) showVolumePanel(currentStream());
+        else if ("SHOW_LOCK".equals(action)) maybeShowLock();
         else if ("REFRESH".equals(action)) applyPrefs();
         else applyPrefs();
         return START_STICKY;
     }
 
     @Override public void onDestroy() {
-        handler.removeCallbacks(watchdog);
         handler.removeCallbacks(hideVolumeLater);
         if (lockTick != null) handler.removeCallbacks(lockTick);
         hideAllViews();
@@ -559,7 +546,8 @@ public class OverlayService extends Service {
         card.addView(plus);
 
         volBar = new VolumeBar(c);
-        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(16), dp(82));
+        int volH = prefs.getInt("volumeSize",1)==0?72:prefs.getInt("volumeSize",1)==2?118:96;
+        LinearLayout.LayoutParams blp = new LinearLayout.LayoutParams(dp(20), dp(volH));
         blp.topMargin = dp(3); blp.bottomMargin = dp(3);
         volBar.setLayoutParams(blp);
         card.addView(volBar);
@@ -636,13 +624,17 @@ public class OverlayService extends Service {
     void maybeShowLock() {
         try {
             if (!pref("overlayEnabled", false) || !pref("overlayLock", true)) { hideLock(); return; }
-            if (!Settings.canDrawOverlays(this)) return;
             KeyguardManager km = (KeyguardManager) getSystemService(KEYGUARD_SERVICE);
             android.os.PowerManager pm = (android.os.PowerManager) getSystemService(POWER_SERVICE);
             boolean locked = km != null && (km.isKeyguardLocked() || km.isDeviceLocked());
             boolean interactive = pm == null || pm.isInteractive();
-            if (locked && interactive && pinView == null) showLock();
-            else if (!locked) { hideLock(); hidePin(); }
+            if (locked && interactive && !LockActivity.showing) {
+                // v14: real showWhenLocked Activity (overlay windows can sit
+                // UNDER the keyguard on many phones -> lock never appeared)
+                Intent i = new Intent(this, LockActivity.class);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP);
+                startActivity(i);
+            } else if (!locked) { hideLock(); hidePin(); }
         } catch (Exception ignored) {}
     }
     public void showLock() {
@@ -710,10 +702,10 @@ public class OverlayService extends Service {
             public void run() {
                 if (lockView == null) return;
                 updateLockClock();
-                handler.postDelayed(this, 1000);
+                handler.postDelayed(this, 20000);
             }
         };
-        handler.postDelayed(lockTick, 1000);
+        handler.postDelayed(lockTick, 20000);
     }
 
     // ---------- Mono Nothing PIN pad (before system keyguard, no bypass) ----------

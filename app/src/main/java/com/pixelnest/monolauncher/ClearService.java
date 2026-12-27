@@ -39,8 +39,18 @@ public class ClearService extends AccessibilityService {
                 boolean volPanel = pr.getBoolean("overlayVolume", true);
                 if (enabled && volPanel && Settings.canDrawOverlays(this)) {
                     if (OverlayService.instance == null) {
-                        OverlayService.start(this);
-                        return false; // fail-safe: system volume still works
+                        // v14: queue the key into service start (was dropped ->
+                        // volume bar disappeared); still consume the key
+                        if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                            int dir0 = code == KeyEvent.KEYCODE_VOLUME_UP ? 1
+                                    : code == KeyEvent.KEYCODE_VOLUME_DOWN ? -1 : 0;
+                            try {
+                                android.content.Intent vi = new android.content.Intent(this, OverlayService.class);
+                                vi.setAction("ADJUST_VOLUME"); vi.putExtra("dir", dir0);
+                                if (android.os.Build.VERSION.SDK_INT >= 26) startForegroundService(vi); else startService(vi);
+                            } catch (Exception ignored) {}
+                        }
+                        return true;
                     }
                     if (event.getAction() == KeyEvent.ACTION_DOWN) {
                         long now = System.currentTimeMillis();
@@ -115,6 +125,16 @@ public class ClearService extends AccessibilityService {
         if (event == null) return;
         try {
             android.content.SharedPreferences pr = getSharedPreferences("mono", MODE_PRIVATE);
+            // v14 lock trigger: keyguard window appears -> Mono lock activity
+            try {
+                String p0 = event.getPackageName()==null?"":event.getPackageName().toString();
+                String c0 = event.getClassName()==null?"":event.getClassName().toString().toLowerCase(Locale.ENGLISH);
+                if (pr.getBoolean("overlayEnabled", false) && pr.getBoolean("overlayLock", true)
+                        && p0.contains("systemui") && (c0.contains("keyguard") || c0.contains("lockscreen"))) {
+                    if (OverlayService.instance != null) OverlayService.instance.maybeShowLock();
+                    else OverlayService.start(this);
+                }
+            } catch (Exception ignored) {}
             if (!pr.getBoolean("overlayEnabled", false)
                     || !pr.getBoolean("overlayShutter", true)
                     || !pr.getBoolean("overlayInterceptShade", true)
