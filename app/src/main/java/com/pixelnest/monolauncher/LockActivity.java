@@ -18,13 +18,17 @@ import android.view.View;
 import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.TextView;
+import android.widget.FrameLayout;
+import android.widget.ScrollView;
+import org.json.JSONArray;
+import org.json.JSONObject;
 
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
 
-/** v15 Nothing lock screen: ONLY the dot clock. No Mono PIN/login.
- * Swipe up -> phone original system password/PIN/fingerprint. */
+/** v19 Nothing lock: dot clock + glass notifications.
+ * Swipe left->right (glass animation) -> original system password. */
 public class LockActivity extends Activity {
     public static boolean showing = false;
     SharedPreferences prefs;
@@ -74,23 +78,86 @@ public class LockActivity extends Activity {
         if(ampm!=null)ampm.setText(new SimpleDateFormat("a",Locale.ENGLISH).format(now).toUpperCase(Locale.ENGLISH)+"  ●");
     }
     void showLockUi(){
+        FrameLayout frame=new FrameLayout(this);frame.setBackgroundColor(Color.BLACK);
         LinearLayout root=new LinearLayout(this);root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER_HORIZONTAL);root.setPadding(dp(24),dp(64),dp(24),dp(36));
-        root.setBackgroundColor(Color.BLACK);
+        root.setGravity(Gravity.CENTER_HORIZONTAL);root.setPadding(dp(24),dp(56),dp(24),dp(32));
+        // glass panel behind clock+notifications
+        GradientDrawable glass=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+            new int[]{Color.argb(46,255,255,255),Color.argb(14,255,255,255),Color.argb(30,255,255,255)});
+        glass.setCornerRadius(dp(34));glass.setStroke(dp(1),Color.argb(90,255,255,255));
+        root.setBackground(glass);
+        FrameLayout.LayoutParams rp=new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.MATCH_PARENT);
+        rp.setMargins(dp(14),dp(14),dp(14),dp(14));frame.addView(root,rp);
         clock=new DotClock();LinearLayout.LayoutParams clp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
-        clp.topMargin=dp(52);clp.leftMargin=dp(4);clp.rightMargin=dp(4);clock.setLayoutParams(clp);root.addView(clock);
-        ampm=tv("",16,accent(),true);ampm.setGravity(Gravity.CENTER);root.addView(ampm);
-        root.addView(new View(this),new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1));
-        TextView unlock=tv("↑  Swipe up",15,Color.WHITE,true);unlock.setGravity(Gravity.CENTER);
-        unlock.setPadding(dp(28),dp(16),dp(28),dp(16));unlock.setBackground(box(Color.rgb(22,22,22),Color.rgb(52,52,52),30));
+        clp.topMargin=dp(30);clp.leftMargin=dp(4);clp.rightMargin=dp(4);clock.setLayoutParams(clp);root.addView(clock);
+        ampm=tv("",14,accent(),true);ampm.setGravity(Gravity.CENTER);root.addView(ampm);
+        // Nothing-style notifications (glass cards)
+        ScrollView nsv=new ScrollView(this);nsv.setVerticalScrollBarEnabled(false);
+        LinearLayout nbox=new LinearLayout(this);nbox.setOrientation(LinearLayout.VERTICAL);nsv.addView(nbox);
+        boolean any=false;
+        if(prefs.getBoolean("lockNotifsOn",true)){
+            try{
+                JSONArray arr=new JSONArray(prefs.getString("lockNotifs","[]"));
+                for(int i=0;i<arr.length();i++){
+                    JSONObject o=arr.getJSONObject(i);any=true;
+                    LinearLayout card=new LinearLayout(this);card.setOrientation(LinearLayout.VERTICAL);
+                    card.setPadding(dp(16),dp(12),dp(16),dp(12));
+                    GradientDrawable cg=new GradientDrawable(GradientDrawable.Orientation.TL_BR,
+                        new int[]{Color.argb(52,255,255,255),Color.argb(18,255,255,255)});
+                    cg.setCornerRadius(dp(22));cg.setStroke(dp(1),Color.argb(70,255,255,255));card.setBackground(cg);
+                    TextView app=tv("● "+o.optString("app"),10,accent(),true);card.addView(app);
+                    String title=o.optString("title");String text=o.optString("text");
+                    if(!title.isEmpty()){TextView tt=tv(title,13,Color.WHITE,true);tt.setMaxLines(1);tt.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(tt);}
+                    if(!text.isEmpty()){TextView tx=tv(text,12,Color.rgb(205,205,205),false);tx.setMaxLines(2);tx.setEllipsize(android.text.TextUtils.TruncateAt.END);card.addView(tx);}
+                    LinearLayout.LayoutParams cp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
+                    cp.topMargin=dp(10);card.setLayoutParams(cp);nbox.addView(card);
+                }
+            }catch(Exception ignored){}
+        }
+        if(!any){
+            TextView none=tv("NO NOTIFICATIONS",10,Color.rgb(150,150,150),true);none.setGravity(Gravity.CENTER);
+            none.setPadding(0,dp(18),0,0);nbox.addView(none);
+        }
+        LinearLayout.LayoutParams nlp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,0,1);
+        nlp.topMargin=dp(14);nsv.setLayoutParams(nlp);root.addView(nsv);
+        // glass swipe pill
+        TextView unlock=tv("SWIPE  →",14,Color.WHITE,true);unlock.setGravity(Gravity.CENTER);
+        unlock.setPadding(dp(34),dp(15),dp(34),dp(15));
+        GradientDrawable pg=new GradientDrawable(GradientDrawable.Orientation.LEFT_RIGHT,
+            new int[]{Color.argb(60,255,255,255),Color.argb(22,255,255,255)});
+        pg.setCornerRadius(dp(30));pg.setStroke(dp(1),Color.argb(110,255,255,255));unlock.setBackground(pg);
         unlock.setOnClickListener(v->unlockStep());root.addView(unlock);
-        final float[] sy={-1};
-        root.setOnTouchListener((v,e)->{
-            if(e.getAction()==android.view.MotionEvent.ACTION_DOWN)sy[0]=e.getRawY();
-            else if(e.getAction()==android.view.MotionEvent.ACTION_MOVE&&sy[0]>=0&&sy[0]-e.getRawY()>dp(80)){unlockStep();return true;}
+        // left -> right swipe with glass slide animation
+        final float[] sx={-1};final boolean[] done={false};
+        frame.setOnTouchListener((v,e)->{
+            switch(e.getAction()){
+                case android.view.MotionEvent.ACTION_DOWN: sx[0]=e.getRawX(); return true;
+                case android.view.MotionEvent.ACTION_MOVE: {
+                    if(sx[0]<0||done[0])return true;
+                    float dx=Math.max(0,e.getRawX()-sx[0]);
+                    root.setTranslationX(dx*0.85f);
+                    root.setAlpha(Math.max(0.25f,1f-dx/Math.max(1f,frame.getWidth())*0.9f));
+                    unlock.setTranslationX(dx*0.25f);
+                    return true;
+                }
+                case android.view.MotionEvent.ACTION_UP:
+                case android.view.MotionEvent.ACTION_CANCEL: {
+                    float dx=sx[0]<0?0:e.getRawX()-sx[0];sx[0]=-1;
+                    if(dx>frame.getWidth()*0.32f&&!done[0]){
+                        done[0]=true;
+                        root.animate().translationX(frame.getWidth()).alpha(0f).setDuration(260)
+                            .withEndAction(this::unlockStep).start();
+                    }else{
+                        root.animate().translationX(0).alpha(1f).setDuration(240)
+                            .setInterpolator(new android.view.animation.OvershootInterpolator(1.2f)).start();
+                        unlock.animate().translationX(0).setDuration(240).start();
+                    }
+                    return true;
+                }
+            }
             return false;
         });
-        setContentView(root);update();
+        setContentView(frame);update();
     }
     void unlockStep(){ dismissToSystem(); } // v15: original password directly
     void dismissToSystem(){

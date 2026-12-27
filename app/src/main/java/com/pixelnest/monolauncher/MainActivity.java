@@ -1264,7 +1264,8 @@ public class MainActivity extends Activity {
         "• ALL VOLUMES: volume panel-এর নিচে চাপলে Media/Ring/Alarm/Notification/Call খুলবে\n" +
         "• Edit layout: ✥ EDIT LAYOUT → drag / pinch / tap sliders\n" +
         "• Command mode: > COMMAND chip → /help লিখুন\n" +
-        "• Lock clock: screen lock করলে Nothing dot clock, swipe up = আসল password";
+        "• Lock: Nothing dot clock + glass notification cards, বাম→ডান swipe = আসল password\n" +
+        "• Lock notifications: Customize → Lock notifications ON + Notification Access-এ Mono ON";
         new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
             .setTitle("? GUIDE · কোথা থেকে কী").setMessage(g).setPositiveButton("বুঝেছি", null).show();
     }
@@ -1288,6 +1289,11 @@ public class MainActivity extends Activity {
         TextView gnote = tv("Torch=widget double-tap · Hide/Rename/Pin=app long-press · Recent/Sort/Backup/Haptic=নিচে V18 section · Volume=volume button (ছোট curved dot, 1% step) · Modes=NORMAL/SILENT/VIBRATE · ALL VOLUMES=নিচে expand", 11, dim(), false);
         LinearLayout.LayoutParams gp=new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,ViewGroup.LayoutParams.WRAP_CONTENT);
         gp.topMargin=dp(10); gnote.setLayoutParams(gp); body.addView(gnote);
+        LinearLayout rLockN = optRow(body, "LOCK NOTIFICATIONS · NOTHING GLASS");
+        boolean lnOn = prefs.getBoolean("lockNotifsOn", true);
+        rLockN.addView(optChip(lnOn ? "Lock notifications ON" : "Lock notifications OFF", lnOn, v -> { prefs.edit().putBoolean("lockNotifsOn", !lnOn).apply(); refresh.run(); }));
+        rLockN.addView(optChip("Notification Access · Mono ON করুন", false, v -> { try { startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)); } catch (Exception ignored) {} }));
+        rLockN.addView(optChip("Preview lock · swipe →", false, v -> { Intent i = new Intent(this, LockActivity.class); i.putExtra("preview", true); startActivity(i); }));
         LinearLayout r1 = optRow(body, "THEME");
         for (int i = 0; i < 4; i++) {
             final int idx = i;
@@ -1406,7 +1412,7 @@ public class MainActivity extends Activity {
             rc.addView(optChip(clockStyles[i], clockStyle == idx, v -> { clockStyle = idx; save("clockStyle", idx); refresh.run(); })); }
         rc.addView(optChip("Seconds " + (clockSeconds ? "ON" : "OFF"), clockSeconds, v -> { clockSeconds = !clockSeconds; saveB("clockSeconds", clockSeconds); refresh.run(); }));
         rc.addView(optChip("Clock " + (showClock ? "ON" : "OFF"), showClock, v -> { showClock = !showClock; saveB("clock", showClock); refresh.run(); }));
-        TextView note = tv("v18: guide shudhu Customize-e (home top-e nei). Volume = choto slightly-curved dot panel, NORMAL/SILENT/VIBRATE modes, ALL VOLUMES niche expand, auto-close fast. Clock details choto, all text Nothing dot/mono. Pinned upore, folders tar niche.", 11, dim(), false);
+        TextView note = tv("v19: lock swipe left-right glass + Nothing notifications. Guide shudhu Customize-e (home top-e nei). Volume = choto slightly-curved dot panel, NORMAL/SILENT/VIBRATE modes, ALL VOLUMES niche expand, auto-close fast. Clock details choto, all text Nothing dot/mono. Pinned upore, folders tar niche.", 11, dim(), false);
         LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         np.topMargin = dp(16); note.setLayoutParams(np); body.addView(note);
 

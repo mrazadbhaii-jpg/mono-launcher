@@ -64,6 +64,15 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="Mono Nothing-style shutter, volume panel and lock screen overlay chosen by the user" />
         </service>
+        <service
+            android:name=".LockNotificationListener"
+            android:exported="false"
+            android:label="Mono Lock Notifications"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
         <receiver
             android:name=".BootReceiver"
             android:exported="true">
