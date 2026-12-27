@@ -181,59 +181,7 @@ public class MainActivity extends Activity {
         // Notifications feature removed/off at user request.
         if (homeNotifBox != null) { homeNotifBox.removeAllViews(); homeNotifBox.setVisibility(View.GONE); }
         if (prefs != null && prefs.getBoolean("lockNotifsOn", true)) prefs.edit().putBoolean("lockNotifsOn", false).remove("lockNotifs").apply();
-        return;
-        /* disabled notification rendering
-        if (homeNotifBox == null || prefs == null) return;
-        String json = prefs.getString("lockNotifs", "[]");
-        boolean access = notificationAccessEnabled();
-        String key = access + "|" + prefs.getBoolean("lockNotifsOn", true) + "|" + json;
-        if (key.equals(lastHomeNotifJson)) return;
-        lastHomeNotifJson = key;
-        homeNotifBox.removeAllViews();
-        if (!prefs.getBoolean("lockNotifsOn", true)) { homeNotifBox.setVisibility(View.GONE); return; }
-        homeNotifBox.setVisibility(View.VISIBLE);
-        TextView title = tv("● NOTIFICATIONS", 10, accent(), true);
-        title.setLetterSpacing(0.22f);
-        homeNotifBox.addView(title);
-        if (!access) {
-            TextView off = tv("Notification Access OFF — tap করে Mono ON করুন", 12, fg(), true);
-            off.setPadding(dp(14), dp(12), dp(14), dp(12));
-            off.setBackground(box(cardFill(), Color.argb(190,255,45,32), 18));
-            LinearLayout.LayoutParams op = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            op.topMargin = dp(8); off.setLayoutParams(op);
-            off.setOnClickListener(v -> openNotificationAccess());
-            homeNotifBox.addView(off);
-            return;
-        }
-        boolean any = false;
-        try {
-            JSONArray arr = new JSONArray(json);
-            for (int i = 0; i < Math.min(3, arr.length()); i++) {
-                JSONObject o = arr.getJSONObject(i); any = true;
-                LinearLayout card = new LinearLayout(this); card.setOrientation(LinearLayout.VERTICAL);
-                card.setPadding(dp(14), dp(10), dp(14), dp(10));
-                card.setBackground(box(cardFill(), Color.argb(150,255,45,32), 18));
-                TextView app = tv("● " + o.optString("app"), 10, accent(), true); card.addView(app);
-                String t = o.optString("title"), tx = o.optString("text");
-                if (!t.isEmpty()) { TextView tt = tv(t, 13, fg(), true); tt.setMaxLines(1); tt.setEllipsize(android.text.TextUtils.TruncateAt.END); card.addView(tt); }
-                if (!tx.isEmpty()) { TextView tvx = tv(tx, 12, dim(), false); tvx.setMaxLines(2); tvx.setEllipsize(android.text.TextUtils.TruncateAt.END); card.addView(tvx); }
-                String pkg = o.optString("pkg");
-                card.setOnClickListener(v -> {
-                    try { Intent li = getPackageManager().getLaunchIntentForPackage(pkg); if (li != null) startActivity(li); } catch (Exception ignored) {}
-                });
-                LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-                cp.topMargin = dp(8); card.setLayoutParams(cp); homeNotifBox.addView(card);
-            }
-        } catch (Exception ignored) {}
-        if (!any) {
-            TextView none = tv("NO NOTIFICATIONS", 11, dim(), true);
-            none.setPadding(dp(14), dp(10), dp(14), dp(10));
-            none.setBackground(box(cardFill(), cardStroke(), 18));
-            LinearLayout.LayoutParams np = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
-            np.topMargin = dp(8); none.setLayoutParams(np); homeNotifBox.addView(none);
-        }
     }
-    */
 
     void loadPrefs() {
         theme = prefs.getInt("theme", 0);
@@ -452,10 +400,10 @@ public class MainActivity extends Activity {
 
     TextView tv(String s, float size, int color, boolean bold) {
         TextView t = new TextView(this);
-        // v14 Nothing OS system language: uppercase + letter-spacing everywhere
-        if (nothingLanguage && s != null && s.length() > 1 && !s.contains("\n")) {
+        // Nothing font everywhere: uppercase + letter-spaced mono (search, customization, all UI)
+        if (s != null && s.length() > 1 && !s.contains("\n")) {
             t.setText(s.toUpperCase(Locale.ENGLISH)); t.setLetterSpacing(0.14f);
-        } else t.setText(s);
+        } else { t.setText(s); t.setLetterSpacing(0.06f); }
         t.setTextSize(size); t.setTextColor(color); t.setTypeface(font(bold));
         return t;
     }
@@ -698,12 +646,12 @@ public class MainActivity extends Activity {
         searchBox.setVisibility(showSearch ? View.VISIBLE : View.GONE);
         search = new EditText(this);
         search.setFocusable(true); search.setFocusableInTouchMode(true);
-        search.setHint(theme == 1 ? "> search_apps_" : "⌕  Search apps · Enter = first result");
+        search.setHint(theme == 1 ? "> SEARCH_APPS_" : "SEARCH APPS"); search.setAllCaps(true); search.setLetterSpacing(0.18f);
         search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         search.setOnEditorActionListener((v,a,e)->{ if(firstSearchApp!=null) launch(firstSearchApp); return true; });
         search.setOnFocusChangeListener((v, has) -> searchOpen = has);
         search.setTypeface(Typeface.create(Typeface.MONOSPACE, Typeface.BOLD)); search.setHintTextColor(dim()); search.setTextColor(fg()); search.setTextSize(15);
-        search.setTypeface(font(false)); search.setSingleLine(true);
+        search.setTypeface(font(true)); search.setSingleLine(true);
         search.setPadding(dp(18), dp(15), dp(18), dp(15));
         search.setBackground(box(cardFill(), cardStroke(), theme == 1 ? 6 : 26));
         LinearLayout.LayoutParams sp = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
@@ -1385,8 +1333,13 @@ public class MainActivity extends Activity {
 
     // ---------- Customize ----------
     LinearLayout optRow(LinearLayout parent, String title) {
-        TextView t = tv(title, 11, dim(), true);
-        t.setLetterSpacing(0.2f);
+        // Customization section titles in real Nothing dot-matrix font
+        View t;
+        if (title != null && title.matches("[A-Za-z0-9 .\\u00b7/()+\\-?:_\\u2713\\u2715]+")) {
+            t = new DotTextView(this, title.replace('·',' ').replace('✓',' ').replace('✕',' '), dim(), dp(12), false);
+        } else {
+            TextView tt = tv(title, 11, dim(), true); tt.setLetterSpacing(0.2f); t = tt;
+        }
         LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT);
         p.topMargin = dp(20); p.bottomMargin = dp(8); t.setLayoutParams(p);
         parent.addView(t);
@@ -1712,7 +1665,7 @@ public class MainActivity extends Activity {
             rh2.addView(optChip(dens[i], hackerDensity == i, v -> { hackerDensity = idx; save("hackerDensity", idx); refresh.run(); })); }
 
         holder[0] = new AlertDialog.Builder(this, android.R.style.Theme_Material_Dialog_Alert)
-                .setTitle("✦ All Customization · Mono").setView(sv)
+                .setTitle("ALL CUSTOMIZATION · MONO").setView(sv)
                 .setPositiveButton("Done", null).show();
     }
     void refreshOverlayService() {
